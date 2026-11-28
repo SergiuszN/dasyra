@@ -77,7 +77,8 @@ func (r *Router) client(p dom.AIProvider) *Client {
 const checkTimeout = 15 * time.Second
 
 // Check tells whether the provider answers with its key: OpenRouter's key info (also when it is added as
-// OpenAI-compatible), the model list of the others, which some APIs show without a key too. Nothing is paid for.
+// OpenAI-compatible), the model list of the others, which Anthropic shows only with a key and some
+// OpenAI-compatible APIs without one too. Nothing is paid for.
 func (r *Router) Check(ctx context.Context, p dom.AIProvider) error {
 	c := r.client(p)
 	path := "/models"
@@ -90,9 +91,7 @@ func (r *Router) Check(ctx context.Context, p dom.AIProvider) error {
 	if err != nil {
 		return err
 	}
-	if c.Key != "" {
-		req.Header.Set("Authorization", "Bearer "+c.Key)
-	}
+	c.authorize(req)
 	res, err := c.client().Do(req)
 	if err != nil {
 		return err
@@ -105,8 +104,9 @@ func (r *Router) Check(ctx context.Context, p dom.AIProvider) error {
 }
 
 // SuggestPrices looks the models up in OpenRouter's public catalog, which lists most models at their vendor's
-// price: by the exact id, else by the name after the vendor ("glm-5.2" finds "z-ai/glm-5.2"). Only a hint for the
-// panel, models not found are missing.
+// price: by the exact id, else by the name after the vendor ("glm-5.2" finds "z-ai/glm-5.2"; Anthropic's own
+// "claude-haiku-5-5" finds "anthropic/claude-haiku-5.5", a dot or a dash in the version is the same). Only a hint
+// for the panel, models not found are missing.
 func (r *Router) SuggestPrices(ctx context.Context, models []string) (map[string]dom.AIPrice, error) {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
@@ -147,7 +147,7 @@ func (r *Router) SuggestPrices(ctx context.Context, models []string) (map[string
 				byName = &price
 				break
 			}
-			if _, name, _ := strings.Cut(entry.ID, "/"); name == m && byName == nil {
+			if _, name, _ := strings.Cut(entry.ID, "/"); dashed(name) == dashed(m) && byName == nil {
 				byName = &price
 			}
 		}
@@ -157,6 +157,8 @@ func (r *Router) SuggestPrices(ctx context.Context, models []string) (map[string
 	}
 	return out, nil
 }
+
+func dashed(model string) string { return strings.ReplaceAll(model, ".", "-") }
 
 // perMillion turns OpenRouter's USD per token, a string, into USD per million tokens.
 func perMillion(perToken string) float64 {

@@ -1,5 +1,5 @@
-// Package llmapi talks to the models through OpenRouter or any OpenAI-compatible API, routes each role to the
-// provider set in the admin panel and records the cost of every call.
+// Package llmapi talks to the models through OpenRouter, any OpenAI-compatible API or Anthropic's own, routes each
+// role to the provider set in the admin panel and records the cost of every call.
 package llmapi
 
 import (
@@ -27,8 +27,9 @@ const (
 var retryPause = 3 * time.Second
 
 // Client is one provider. The OpenRouter kind sends its extras (provider sorting, reasoning, cache marks for
-// Anthropic models) and gets the cost back; the OpenAI kind sends only the standard fields and reports no cost,
-// so it is counted from the model's price set in the panel.
+// Anthropic models) and gets the cost back; the OpenAI kind sends only the standard fields, the Anthropic kind
+// speaks the Messages API (anthropic.go). Those two report no cost, so it is counted from the model's price set
+// in the panel.
 type Client struct {
 	Name       string // in the logs
 	Kind       string // dom.ProviderOpenRouter when empty
@@ -37,13 +38,13 @@ type Client struct {
 	Prices     dom.AISettings // prices of the provider's models, nil leaves a missing cost at 0
 	Usage      dom.UsageLog
 	Log        *slog.Logger
-	BaseURL    string // empty for OpenRouter itself
+	BaseURL    string // empty for OpenRouter and Anthropic themselves
 	HTTP       *http.Client
 }
 
 func (c *Client) Chat(ctx context.Context, r llm.Request) (llm.Message, error) {
 	m, err := c.try(ctx, r)
-	if err == nil || ctx.Err() != nil {
+	if err == nil || ctx.Err() != nil || errors.Is(err, errRefused) {
 		return m, err
 	}
 	c.Log.Warn("AI call failed, retrying", "provider", c.name(), "error", err)
@@ -56,13 +57,16 @@ func (c *Client) Chat(ctx context.Context, r llm.Request) (llm.Message, error) {
 }
 
 func (c *Client) try(ctx context.Context, r llm.Request) (llm.Message, error) {
+	ctx, cancel := context.WithTimeout(ctx, chatTimeout)
+	defer cancel()
+	if c.anthropic() {
+		return c.messages(ctx, r)
+	}
 	body, err := json.Marshal(encode(r, c.openRouter()))
 	if err != nil {
 		return llm.Message{}, err
 	}
 	c.Log.Debug("AI request", "provider", c.name(), "model", r.Model.ID, "body", string(body))
-	ctx, cancel := context.WithTimeout(ctx, chatTimeout)
-	defer cancel()
 
 	var resp response
 	if err := c.post(ctx, c.url("/chat/completions"), "application/json", bytes.NewReader(body), &resp); err != nil {
@@ -83,9 +87,7 @@ func (c *Client) post(ctx context.Context, url, contentType string, body io.Read
 	if err != nil {
 		return err
 	}
-	if c.Key != "" {
-		req.Header.Set("Authorization", "Bearer "+c.Key)
-	}
+	c.authorize(req)
 	req.Header.Set("Content-Type", contentType)
 
 	res, err := c.client().Do(req)
@@ -127,18 +129,37 @@ func (c *Client) record(ctx context.Context, model string, u usage) {
 		"cached", rec.CachedTokens, "completion", rec.CompletionTokens, "cost", rec.Cost, "estimated", rec.Estimated)
 }
 
+// authorize adds the key the way the provider takes it.
+func (c *Client) authorize(req *http.Request) {
+	switch {
+	case c.anthropic():
+		req.Header.Set("x-api-key", c.Key)
+		req.Header.Set("anthropic-version", anthropicVersion)
+	case c.Key != "":
+		req.Header.Set("Authorization", "Bearer "+c.Key)
+	}
+}
+
 func (c *Client) url(path string) string {
-	if c.BaseURL != "" {
+	switch {
+	case c.BaseURL != "":
 		return strings.TrimRight(c.BaseURL, "/") + path
+	case c.anthropic():
+		return anthropicURL + path
 	}
 	return openRouterURL + path
 }
 
 func (c *Client) openRouter() bool { return c.Kind == "" || c.Kind == dom.ProviderOpenRouter }
 
+func (c *Client) anthropic() bool { return c.Kind == dom.ProviderAnthropic }
+
 func (c *Client) name() string {
-	if c.Name != "" {
+	switch {
+	case c.Name != "":
 		return c.Name
+	case c.anthropic():
+		return "Anthropic"
 	}
 	return "OpenRouter"
 }

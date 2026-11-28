@@ -114,3 +114,31 @@ func TestRolesNeedAModelOffOpenRouterAndResetOnDelete(t *testing.T) {
 		t.Fatal("other roles stay")
 	}
 }
+
+func TestAnthropicProviderNeedsAKeyAndServesOnlyChatRoles(t *testing.T) {
+	s, c := panel(t, "admin", "secret")
+	logIn(t, s, c)
+	_, page := get(t, c, s.URL+"/panel/ai")
+	token := csrf(t, page)
+
+	status, body := post(t, c, s.URL+"/panel/ai/providers", url.Values{"csrf": {token}, "name": {"Claude"}, "kind": {"anthropic"}})
+	if status != http.StatusBadRequest || !strings.Contains(body, "Anthropic needs a key.") {
+		t.Fatalf("without a key: %d", status)
+	}
+	// No base URL: it is Anthropic's own
+	if _, body = post(t, c, s.URL+"/panel/ai/providers", url.Values{"csrf": {token}, "name": {"Claude"}, "kind": {"anthropic"}, "key": {"good"}}); !strings.Contains(body, "Provider saved.") {
+		t.Fatalf("saved provider page: %s", body)
+	}
+	if _, body = post(t, c, s.URL+"/panel/ai/providers/check", url.Values{"csrf": {token}, "id": {"1"}, "name": {"Claude"}, "kind": {"anthropic"}}); !strings.Contains(body, "Claude: key accepted") {
+		t.Fatalf("check: %s", body)
+	}
+
+	roles := url.Values{"csrf": {token}, "provider_transcription": {"1"}, "model_transcription": {"whisper"}}
+	if status, body = post(t, c, s.URL+"/panel/ai/roles", roles); status != http.StatusBadRequest || !strings.Contains(body, "Anthropic has no transcription or embedding models.") {
+		t.Fatalf("transcription on Anthropic: %d", status)
+	}
+	roles = url.Values{"csrf": {token}, "provider_dasyra": {"1"}, "model_dasyra": {"claude-haiku-5-5"}}
+	if _, body = post(t, c, s.URL+"/panel/ai/roles", roles); !strings.Contains(body, "Roles saved") || !strings.Contains(body, `<div class="name">claude-haiku-5-5</div>`) {
+		t.Fatalf("saved roles, the model waits for its price: %s", body)
+	}
+}

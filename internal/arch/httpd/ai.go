@@ -55,7 +55,7 @@ type roleRow struct {
 
 type option struct{ Value, Label string }
 
-var kinds = []option{{dom.ProviderOpenRouter, "OpenRouter"}, {dom.ProviderOpenAI, "OpenAI-compatible"}}
+var kinds = []option{{dom.ProviderOpenRouter, "OpenRouter"}, {dom.ProviderOpenAI, "OpenAI-compatible"}, {dom.ProviderAnthropic, "Anthropic"}}
 
 var efforts = []option{{"none", "none"}, {"low", "low"}, {"medium", "medium"}, {"high", "high"}, {"xhigh", "xhigh"}}
 
@@ -165,7 +165,7 @@ func (a *Admin) checkProvider(w http.ResponseWriter, r *http.Request, sess *sess
 		return
 	}
 	notice := p.Name + ": key accepted, the provider answers."
-	if p.Kind != dom.ProviderOpenRouter {
+	if p.Kind == dom.ProviderOpenAI {
 		notice = p.Name + ": answers /models (some APIs list their models without a key too)."
 	}
 	a.renderAIDraft(w, r, sess, http.StatusOK, notice, "", p)
@@ -211,8 +211,8 @@ func (a *Admin) providerFromForm(r *http.Request) (dom.AIProvider, string) {
 		return p, "An OpenAI-compatible provider needs a base URL, for example https://api.openai.com/v1."
 	case p.BaseURL != "" && !webURL(p.BaseURL):
 		return p, "The base URL must start with http:// or https://."
-	case p.Kind == dom.ProviderOpenRouter && p.Key == "":
-		return p, "OpenRouter needs a key."
+	case p.Kind != dom.ProviderOpenAI && p.Key == "":
+		return p, kindLabel(p.Kind) + " needs a key."
 	}
 	return p, ""
 }
@@ -258,6 +258,9 @@ func (a *Admin) roleFromForm(ctx context.Context, r *http.Request, m llm.Model) 
 		}
 		if m.Role == llm.RoleCheckInGate && p.Kind != dom.ProviderOpenRouter {
 			return role, "only OpenRouter serves decision models."
+		}
+		if p.Kind == dom.ProviderAnthropic && (m.Role == llm.RoleTranscription || m.Role == llm.RoleEmbedding) {
+			return role, "Anthropic has no transcription or embedding models."
 		}
 		// The default ids are OpenRouter's (vendor/model), another API would not know them
 		if p.Kind != dom.ProviderOpenRouter && role.Model == "" {

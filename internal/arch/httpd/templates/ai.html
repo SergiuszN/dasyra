@@ -1,7 +1,7 @@
 {{define "provider-fields"}}
 <div class="fields">
     <label class="field">Name
-        <input name="name" value="{{.Name}}" maxlength="64" required placeholder="OpenAI, GLM, Ollama…">
+        <input name="name" value="{{.Name}}" maxlength="64" required placeholder="OpenAI, Anthropic, GLM, Ollama…">
     </label>
     <label class="field">Type
         <select name="kind">
@@ -65,7 +65,9 @@
     <p class="note">
         OpenAI-compatible means any API in the OpenAI <code>/chat/completions</code> format: OpenAI (https://api.openai.com/v1),
         GLM (https://api.z.ai/api/paas/v4), DeepSeek (https://api.deepseek.com), Groq, Ollama (http://host:11434/v1), vLLM, LiteLLM.
-        Only standard fields are sent to it; such APIs report no cost, so it is counted from the prices below.
+        Only standard fields are sent to it. Anthropic is its own Messages API with a key from console.anthropic.com: leave the
+        base URL empty, model names are Anthropic's (<code>claude-haiku-5-5</code>, not <code>anthropic/claude-haiku-5.5</code>).
+        Neither reports the cost, so it is counted from the prices below.
         Keys are stored in the database (and its backups) and never shown on the page.
     </p>
 </section>
@@ -106,13 +108,14 @@
     <p class="note">
         An empty model means the default from the code (greyed out in the field); a provider other than OpenRouter needs a model.
         Effort none on an OpenAI-compatible provider means "don't send reasoning_effort", for models that don't know it.
+        On Anthropic it turns thinking off, which the bigger models (Opus 5.5, Sonnet 5.5, Fable) refuse: use low there.
         Changes apply from the next call, no deploy needed.
     </p>
 </section>
 <section class="card">
     <h2>Prices</h2>
     {{if not .Prices}}
-        <div class="muted">Every role goes through OpenRouter, which reports the cost itself. Models of roles moved to an OpenAI-compatible provider show up here.</div>
+        <div class="muted">Every role goes through OpenRouter, which reports the cost itself. Models of roles moved to another provider show up here.</div>
     {{else}}
         <form method="post" action="/panel/ai/prices">
             <input type="hidden" name="csrf" value="{{.CSRF}}">

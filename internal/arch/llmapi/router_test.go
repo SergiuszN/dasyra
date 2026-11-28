@@ -156,10 +156,11 @@ func TestMissingCostIsCountedFromThePrice(t *testing.T) {
 
 func TestSuggestPricesFindsModelsByName(t *testing.T) {
 	catalog := replying(t, `{"data":[{"id":"z-ai/glm-5.2","pricing":{"prompt":"0.0000006","completion":"0.0000022","input_cache_read":"0.00000011"}},
-		{"id":"openai/gpt-6","pricing":{"prompt":"0.00000125","completion":"0.00001"}},{"id":"gpt-6","pricing":{"prompt":"0.000009","completion":"0"}}]}`)
+		{"id":"openai/gpt-6","pricing":{"prompt":"0.00000125","completion":"0.00001"}},{"id":"gpt-6","pricing":{"prompt":"0.000009","completion":"0"}},
+		{"id":"anthropic/claude-haiku-5.5","pricing":{"prompt":"0.0000001","completion":"0.0000005"}}]}`)
 	r := &Router{Default: &Client{BaseURL: catalog.URL}}
-	found, err := r.SuggestPrices(context.Background(), []string{"glm-5.2", "openai/gpt-6", "llama3"})
-	if err != nil || len(found) != 2 {
+	found, err := r.SuggestPrices(context.Background(), []string{"glm-5.2", "openai/gpt-6", "llama3", "claude-haiku-5-5"})
+	if err != nil || len(found) != 3 || found["claude-haiku-5-5"].Output != 0.5 {
 		t.Fatalf("found %+v %v", found, err)
 	}
 	if g := found["glm-5.2"]; g.Input != 0.6 || g.Output != 2.2 || g.CacheRead != 0.11 || found["openai/gpt-6"].Input != 1.25 {

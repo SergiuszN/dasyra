@@ -57,8 +57,8 @@ she reads them. Even with heavy daily use it's hard to spend more than a couple 
 most months come in **under a dollar**, while a single chatbot subscription is around $20. The admin panel shows the
 exact bill per person, per task and per model.
 
-Use any model you like: OpenRouter by default, or any OpenAI-compatible API (OpenAI, DeepSeek, GLM, Groq), switchable
-per role in the admin panel without a restart. Want your conversations to stay on your own hardware? A local Qwen 3.8
+Use any model you like: OpenRouter by default, Anthropic's own API, or any OpenAI-compatible one (OpenAI, DeepSeek,
+GLM, Groq), switchable per role in the admin panel without a restart. Want your conversations to stay on your own hardware? A local Qwen 3.8
 through Ollama handles her too.
 
 ## Your data stays yours

@@ -2,11 +2,12 @@ package dom
 
 import "strings"
 
-// Provider kinds: OpenRouter, and any API speaking the OpenAI chat completions format (OpenAI, GLM, DeepSeek, Groq,
-// Ollama, vLLM, LiteLLM...).
+// Provider kinds: OpenRouter, any API speaking the OpenAI chat completions format (OpenAI, GLM, DeepSeek, Groq,
+// Ollama, vLLM, LiteLLM...), and Anthropic's own Messages API.
 const (
 	ProviderOpenRouter = "openrouter"
 	ProviderOpenAI     = "openai"
+	ProviderAnthropic  = "anthropic"
 )
 
 // AIProvider is an API the models are called through, added with its key in the admin panel.
@@ -14,7 +15,7 @@ type AIProvider struct {
 	ID      int64
 	Name    string
 	Kind    string
-	BaseURL string // empty for OpenRouter itself
+	BaseURL string // empty for OpenRouter and Anthropic themselves
 	Key     string
 }
 
@@ -48,7 +49,7 @@ type AIPrice struct {
 	Input      float64 // uncached input
 	CacheRead  float64
 	CacheWrite float64
-	Output     float64 // reasoning included, as OpenAI-compatible APIs count it
+	Output     float64 // reasoning included, as the APIs count it
 	PerMinute  float64 // transcription
 }
 

@@ -84,7 +84,7 @@ func bench(log *slog.Logger, args []string) error {
 	flags.StringVar(&opts.Model, "model", "", "model override for all scenario modes, otherwise role defaults")
 	flags.StringVar(&opts.Effort, "effort", "", "reasoning effort override: none, low, medium, high, xhigh")
 	flags.StringVar(&opts.BaseURL, "base-url", "", "provider API base URL, otherwise OpenRouter")
-	flags.StringVar(&opts.Kind, "kind", dom.ProviderOpenRouter, "provider kind: openrouter or openai")
+	flags.StringVar(&opts.Kind, "kind", dom.ProviderOpenRouter, "provider kind: openrouter, openai or anthropic")
 	flags.StringVar(&opts.KeyEnv, "key-env", "OPENROUTER_API_KEY", "environment variable containing the API key")
 	flags.DurationVar(&opts.Timeout, "timeout", 3*time.Minute, "maximum duration of one scenario")
 	flags.BoolVar(&opts.DryRun, "dry-run", false, "assemble and save prompts without calling a model")
@@ -95,8 +95,8 @@ func bench(log *slog.Logger, args []string) error {
 	if flags.NArg() != 0 || *repeat < 1 || opts.Timeout <= 0 {
 		return errors.New("bench: unexpected arguments, invalid repeat or timeout")
 	}
-	if opts.Kind != dom.ProviderOpenRouter && opts.Kind != dom.ProviderOpenAI {
-		return errors.New("bench: kind must be openrouter or openai")
+	if opts.Kind != dom.ProviderOpenRouter && opts.Kind != dom.ProviderOpenAI && opts.Kind != dom.ProviderAnthropic {
+		return errors.New("bench: kind must be openrouter, openai or anthropic")
 	}
 	if opts.Kind == dom.ProviderOpenAI && opts.BaseURL == "" {
 		return errors.New("bench: openai kind requires -base-url")
@@ -122,7 +122,7 @@ func bench(log *slog.Logger, args []string) error {
 		return nil
 	}
 	key := os.Getenv(opts.KeyEnv)
-	if !opts.DryRun && key == "" && opts.Kind == dom.ProviderOpenRouter {
+	if !opts.DryRun && key == "" && opts.Kind != dom.ProviderOpenAI {
 		return fmt.Errorf("bench: %s is empty", opts.KeyEnv)
 	}
 	if *out == "" {
@@ -213,7 +213,7 @@ func runBenchCase(ctx context.Context, c benchCase, opts benchOptions, dbPath, k
 		}
 	}
 	var embed tool.Embedder
-	if !opts.DryRun && !opts.NoEmbeddings {
+	if !opts.DryRun && !opts.NoEmbeddings && opts.Kind != dom.ProviderAnthropic { // which has no embedding models
 		embed = &llmapi.Router{Settings: settings, Log: log, Default: &llmapi.Client{Key: key, Kind: opts.Kind, BaseURL: opts.BaseURL, Usage: sqlite.UsageLog{DB: db}, Log: log}}
 	}
 	ai := &benchAI{client: client, opts: opts, steps: &result.Steps}
