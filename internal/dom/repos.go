@@ -42,6 +42,10 @@ type Messages interface {
 	CheckInsSinceUserMessage(ctx context.Context, userID int64) (int, error)
 	// LastUserMessageAt is when the user last wrote, zero when never
 	LastUserMessageAt(ctx context.Context, userID int64) (time.Time, error)
+	// LastCheckInAt is when Dasyra last wrote first, zero when never
+	LastCheckInAt(ctx context.Context, userID int64) (time.Time, error)
+	// UserMessage is the text of the user's message with this Telegram id, "" when unknown
+	UserMessage(ctx context.Context, userID, telegramID int64) (string, error)
 	DocumentFileID(ctx context.Context, userID, telegramID int64) (string, error)
 	// Seen guards against Telegram redelivering a webhook, which happens within a day
 	Seen(ctx context.Context, userID, telegramID int64, since time.Time) (bool, error)

@@ -45,6 +45,35 @@ func TestDocumentsAndAudio(t *testing.T) {
 	}
 }
 
+func TestRepliesAndForwards(t *testing.T) {
+	quoted := parse(t, `{"message_id":9,"chat":{"id":9,"type":"private"},"text":"this one","quote":{"text":"second"},
+		"reply_to_message":{"message_id":4,"from":{"is_bot":true,"first_name":"Dasyra"},"text":"first, second"}}`)
+	if r := quoted.ReplyTo; r == nil || r.MessageID != 4 || !r.ByDasyra || r.Text != "first, second" || r.Quote != "second" || quoted.ForwardedFrom != "" {
+		t.Fatalf("%+v", quoted.ReplyTo)
+	}
+	photo := parse(t, `{"message_id":9,"chat":{"id":9,"type":"private"},"text":"what is it?",
+		"reply_to_message":{"message_id":3,"from":{"first_name":"Alex"},"caption":"look","photo":[{"file_id":"p","width":90,"height":60}],
+		"forward_origin":{"type":"user","sender_user":{"first_name":"Anna","last_name":"K"}}}}`)
+	if r := photo.ReplyTo; r == nil || r.ByDasyra || r.Text != "look" || r.ImageFileID != "p" || r.ForwardedFrom != "Anna K" || photo.ImageFileID != "" {
+		t.Fatalf("%+v", photo.ReplyTo)
+	}
+	external := parse(t, `{"message_id":9,"chat":{"id":9,"type":"private"},"text":"answer this","quote":{"text":"Are you open?"},
+		"external_reply":{"origin":{"type":"hidden_user","sender_user_name":"Client"}}}`)
+	if r := external.ReplyTo; r == nil || r.MessageID != 0 || r.ForwardedFrom != "Client" || r.Quote != "Are you open?" {
+		t.Fatalf("%+v", external.ReplyTo)
+	}
+	for origin, want := range map[string]string{
+		`{"type":"hidden_user","sender_user_name":"Hidden"}`: "Hidden",
+		`{"type":"channel","chat":{"title":"News"}}`:         "News",
+		`{"type":"chat","sender_chat":{"title":"Group"}}`:    "Group",
+		`{"type":"user"}`: "someone",
+	} {
+		if in := parse(t, `{"message_id":9,"chat":{"id":9,"type":"private"},"text":"x","forward_origin":`+origin+`}`); in.ForwardedFrom != want || in.ReplyTo != nil {
+			t.Errorf("%s: %+v", origin, in)
+		}
+	}
+}
+
 func TestEscapeMarkdown(t *testing.T) {
 	if got := escapeMarkdown(`1.5 * (a_b) - c\d!`); got != `1\.5 \* \(a\_b\) \- c\\d\!` {
 		t.Fatalf("got %s", got)

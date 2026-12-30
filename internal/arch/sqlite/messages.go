@@ -98,12 +98,30 @@ func (r Messages) CheckInsSinceUserMessage(ctx context.Context, userID int64) (i
 }
 
 func (r Messages) LastUserMessageAt(ctx context.Context, userID int64) (time.Time, error) {
+	return r.latest(ctx, "SELECT MAX(created_at) FROM conversations WHERE user_id = ? AND role = 'user'", userID)
+}
+
+func (r Messages) LastCheckInAt(ctx context.Context, userID int64) (time.Time, error) {
+	return r.latest(ctx, "SELECT MAX(created_at) FROM conversations WHERE user_id = ? AND check_in = 1", userID)
+}
+
+func (r Messages) latest(ctx context.Context, query string, userID int64) (time.Time, error) {
 	var last wall
-	err := r.DB.QueryRowContext(ctx, "SELECT MAX(created_at) FROM conversations WHERE user_id = ? AND role = 'user'", userID).Scan(&last)
+	err := r.DB.QueryRowContext(ctx, query, userID).Scan(&last)
 	if err != nil || !last.valid {
 		return time.Time{}, err
 	}
 	return last.in(r.DB.Server), nil
+}
+
+func (r Messages) UserMessage(ctx context.Context, userID, telegramID int64) (string, error) {
+	var text string
+	err := r.DB.QueryRowContext(ctx, `SELECT content FROM conversations
+		WHERE user_id = ? AND telegram_message_id = ? AND role = 'user' ORDER BY created_at DESC LIMIT 1`, userID, telegramID).Scan(&text)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return text, err
 }
 
 func (r Messages) DocumentFileID(ctx context.Context, userID, telegramID int64) (string, error) {

@@ -16,6 +16,7 @@ type Message struct {
 	MessageID int64 `json:"message_id"`
 	From      struct {
 		FirstName string `json:"first_name"`
+		IsBot     bool   `json:"is_bot"`
 	} `json:"from"`
 	Chat struct {
 		ID   int64  `json:"id"`
@@ -28,6 +29,47 @@ type Message struct {
 	Voice     *file   `json:"voice"`
 	Audio     *file   `json:"audio"`
 	VideoNote *file   `json:"video_note"`
+
+	ForwardOrigin *origin        `json:"forward_origin"`
+	ReplyTo       *Message       `json:"reply_to_message"`
+	ExternalReply *externalReply `json:"external_reply"` // a message of another chat
+	Quote         *struct {
+		Text string `json:"text"`
+	} `json:"quote"` // the part of the replied message the user picked
+}
+
+type chatName struct {
+	Title string `json:"title"`
+}
+
+// origin is who wrote a forwarded message first: a user, a user who hides the account, a group or a channel.
+type origin struct {
+	SenderUser *struct {
+		FirstName string `json:"first_name"`
+		LastName  string `json:"last_name"`
+	} `json:"sender_user"`
+	SenderUserName string    `json:"sender_user_name"`
+	SenderChat     *chatName `json:"sender_chat"`
+	Chat           *chatName `json:"chat"`
+}
+
+func (o *origin) name() string {
+	switch {
+	case o == nil:
+		return ""
+	case o.SenderUser != nil:
+		return strings.TrimSpace(o.SenderUser.FirstName + " " + o.SenderUser.LastName)
+	case o.SenderChat != nil:
+		return o.SenderChat.Title
+	case o.Chat != nil:
+		return o.Chat.Title
+	}
+	return orDefault(o.SenderUserName, "someone")
+}
+
+type externalReply struct {
+	Origin *origin `json:"origin"`
+	Photo  []photo `json:"photo"`
 }
 
 type photo struct {
@@ -48,6 +90,7 @@ func (m *Message) Incoming() app.Incoming {
 	in := app.Incoming{
 		ChatID: m.Chat.ID, MessageID: m.MessageID, Private: m.Chat.Type == "private",
 		FirstName: m.From.FirstName, Text: m.Text, ImageFileID: m.image(),
+		ForwardedFrom: m.ForwardOrigin.name(), ReplyTo: m.replyTo(),
 	}
 	if in.Text == "" {
 		in.Text = m.Caption
@@ -65,6 +108,24 @@ func (m *Message) Incoming() app.Incoming {
 		}
 	}
 	return in
+}
+
+// replyTo is the message the user answered with this one, nil when it is not a reply.
+func (m *Message) replyTo() *app.RepliedTo {
+	var to *app.RepliedTo
+	switch r := m.ReplyTo; {
+	case r != nil:
+		to = &app.RepliedTo{MessageID: r.MessageID, ByDasyra: r.From.IsBot, ForwardedFrom: r.ForwardOrigin.name(),
+			Text: orDefault(r.Text, r.Caption), ImageFileID: r.image()}
+	case m.ExternalReply != nil:
+		to = &app.RepliedTo{ForwardedFrom: orDefault(m.ExternalReply.Origin.name(), "someone"), ImageFileID: (&Message{Photo: m.ExternalReply.Photo}).image()}
+	default:
+		return nil
+	}
+	if m.Quote != nil {
+		to.Quote = m.Quote.Text
+	}
+	return to
 }
 
 // image picks the largest photo size up to ~1280px, enough for the model; image documents count too.

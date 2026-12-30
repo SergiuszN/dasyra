@@ -50,10 +50,31 @@ func (d *Dasyra) prompt(ctx context.Context, s *tool.Session, history dom.Histor
 	}
 	now := u.Local(now())
 	messages = append(messages, llm.User(fmt.Sprintf("Current date and time: %s (%s)", now.Format(dom.ShortTime), u.Timezone)))
+	if run.checkIn() {
+		messages = append(messages, llm.User(d.lastCheckIn(ctx, u)))
+	}
 	if run.Trigger != "" {
 		messages = append(messages, llm.User(run.Trigger))
 	}
 	return messages
+}
+
+// lastCheckIn tells a check-in how long she has been quiet: the history does not show which messages were
+// check-ins, and without it she stayed silent for weeks, each time finding the moment not special enough.
+func (d *Dasyra) lastCheckIn(ctx context.Context, u *dom.User) string {
+	last, err := d.Messages.LastCheckInAt(ctx, u.ID)
+	if err != nil {
+		d.Log.Error("Failed to read the last check-in", "user_id", u.ID, "error", err)
+	}
+	if last.IsZero() {
+		return "You have not written first yet."
+	}
+	last, today := u.Local(last), u.Local(now())
+	when := "today already"
+	if last.Format(dom.DayLayout) != today.Format(dom.DayLayout) {
+		when = "not today"
+	}
+	return fmt.Sprintf("You last wrote first at %s, %s.", last.Format(dom.ShortTime), when)
 }
 
 // collections are the names of the user's collections: they change rarely, so they live in the cached system prompt.

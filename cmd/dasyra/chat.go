@@ -25,10 +25,12 @@ var escaped = regexp.MustCompile(`\\(.)`)
 // chat sends one message as the owner and prints what Dasyra sends back, with a fake Telegram in place of the
 // real one: a live check on a DB copy without a test bot. The text comes from the arguments, or stdin for "-".
 // -as sends it as another user and -at sets the clock (server time), to replay a moment from a tester's chat.
+// -check-in runs a check-in instead of a message, whatever the plan says.
 func chat(ctx context.Context, a *boot.App) error {
 	flags := flag.NewFlagSet("chat", flag.ContinueOnError)
 	as := flags.Int64("as", dom.OwnerID, "user id to write as")
 	at := flags.String("at", "", "server time to replay at, 2006-01-02 15:04")
+	checkIn := flags.Bool("check-in", false, "let her write first instead of sending a message")
 	if err := flags.Parse(os.Args[2:]); err != nil {
 		return err
 	}
@@ -47,7 +49,7 @@ func chat(ctx context.Context, a *boot.App) error {
 		}
 		text = string(in)
 	}
-	if strings.TrimSpace(text) == "" {
+	if strings.TrimSpace(text) == "" && !*checkIn {
 		return errors.New("usage: dasyra chat <message> (or - to read it from stdin)")
 	}
 	user, err := a.Users.Get(ctx, *as)
@@ -65,6 +67,10 @@ func chat(ctx context.Context, a *boot.App) error {
 	go http.Serve(listener, http.HandlerFunc(fakeTelegram))
 	a.Telegram.BaseURL = "http://" + listener.Addr().String()
 
+	if *checkIn {
+		a.Dasyra.Speak(ctx, user, app.Run{Proactive: true})
+		return nil
+	}
 	// Telegram message ids are small, a timestamp never meets a real one
 	in := app.Incoming{ChatID: user.ChatID, MessageID: time.Now().Unix(), Private: true, FirstName: user.Name, Text: text}
 	if err := a.Inbox.Receive(ctx, in); err != nil {

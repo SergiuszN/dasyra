@@ -234,6 +234,63 @@ func TestInboxRegistersByInviteAndStoresAttachments(t *testing.T) {
 	}
 }
 
+func TestInboxShowsWhatAReplyPointsAt(t *testing.T) {
+	w := newWorld(t, answers("Ок"))
+	in := &Inbox{Users: sqlite.Users{DB: w.db}, Messages: w.messages, Dasyra: w.dasyra, Chat: w.chat, Voice: voice{}, IDs: w.ids, Log: discard, Work: NewBackground(ctx)}
+	receive := func(m Incoming) *dom.Message {
+		m.ChatID, m.Private = 1000, true
+		must(t, in.Receive(ctx, m))
+		in.Work.Wait()
+		h, _ := w.messages.Last(ctx, w.user.ID, 5)
+		return h.LastFromUser()
+	}
+	receive(Incoming{MessageID: 1, AudioFileID: "a"})
+	receive(Incoming{MessageID: 2, DocumentFileID: "d", DocumentName: "menu.pdf"})
+
+	cases := []struct {
+		in    Incoming
+		want  string
+		image string
+	}{
+		{Incoming{Text: "это", ReplyTo: &RepliedTo{MessageID: 77, ByDasyra: true, Text: "Кофе или чай?"}}, `[in reply to Dasyra's message: "Кофе или чай?"] это`, ""},
+		{Incoming{Text: "второе", ReplyTo: &RepliedTo{MessageID: 77, ByDasyra: true, Text: "Кофе или чай?", Quote: "чай"}}, `[in reply to Dasyra's message: "чай"] второе`, ""},
+		{Incoming{Text: "сделала", ReplyTo: &RepliedTo{MessageID: 1}}, `[in reply to their own message: "[voice] напомни про молоко"] сделала`, ""},
+		{Incoming{Text: "что тут?", ReplyTo: &RepliedTo{MessageID: 2}}, `[in reply to their own message: "[file "menu.pdf", read_document id 2]"] что тут?`, ""},
+		{Incoming{Text: "а это?", ReplyTo: &RepliedTo{MessageID: 55, ImageFileID: "p"}}, `[in reply to their own message: "[photo]"] а это?`, "p"},
+		{Incoming{Text: "ответь", ReplyTo: &RepliedTo{MessageID: 56, ForwardedFrom: "Anna", Text: "Вы открыты?"}}, `[in reply to a message from Anna: "Вы открыты?"] ответь`, ""},
+		{Incoming{Text: "Вы открыты?", ForwardedFrom: "Anna"}, `[forwarded from Anna] Вы открыты?`, ""},
+		{Incoming{Text: "м", ReplyTo: &RepliedTo{MessageID: 57}}, `[in reply to their own message] м`, ""},
+	}
+	for i, c := range cases {
+		c.in.MessageID = int64(100 + i)
+		if got := receive(c.in); got.Content != c.want || got.ImageFileID != c.image {
+			t.Errorf("got %q image %q, want %q", got.Content, got.ImageFileID, c.want)
+		}
+	}
+}
+
+func TestCheckInKnowsWhenSheLastWroteFirst(t *testing.T) {
+	w := newWorld(t, answers("Как бизнес-план?", "И ещё одно", "И снова"))
+	zone, _ := time.LoadLocation("Europe/Warsaw")
+	at(t, time.Date(2026, 3, 1, 12, 0, 0, 0, zone))
+	seen := func() string {
+		w.dasyra.Speak(ctx, w.user, Run{Proactive: true})
+		messages := w.ai.requests[len(w.ai.requests)-1].Messages
+		return messages[len(messages)-1].Text
+	}
+	if got := seen(); got != "You have not written first yet." {
+		t.Fatal(got)
+	}
+	at(t, time.Date(2026, 3, 1, 18, 0, 0, 0, zone))
+	if got := seen(); got != "You last wrote first at 2026-03-01 Sun 12:00, today already." {
+		t.Fatal(got)
+	}
+	at(t, time.Date(2026, 3, 2, 9, 0, 0, 0, zone))
+	if got := seen(); got != "You last wrote first at 2026-03-01 Sun 18:00, not today." {
+		t.Fatal(got)
+	}
+}
+
 type voice struct{}
 
 func (voice) Transcribe(context.Context, []byte, string) (string, error) {

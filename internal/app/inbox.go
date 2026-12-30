@@ -17,6 +17,7 @@ const (
 	debounce        = 2 * time.Second
 	redeliveryGuard = 24 * time.Hour
 	inviteOnly      = "Dasyra is invite-only for now."
+	repliedLimit    = 1000 // characters of the message a reply points at
 	noTranscript    = "(could not be transcribed, ask to resend it or write it as text)"
 )
 
@@ -31,6 +32,18 @@ type Incoming struct {
 	DocumentName      string
 	AudioFileID       string // voice messages, audio files and video notes, transcribed on arrival
 	AudioFileName     string
+	ForwardedFrom     string     // who wrote a forwarded message, "" for the user's own
+	ReplyTo           *RepliedTo // the message this one answers, nil without one
+}
+
+// RepliedTo is an older message the user pointed at by replying to it.
+type RepliedTo struct {
+	MessageID     int64 // 0 when it is from another chat
+	ByDasyra      bool
+	ForwardedFrom string
+	Text          string
+	Quote         string // the part of it the user picked, "" for the whole message
+	ImageFileID   string
 }
 
 func (m Incoming) empty() bool {
@@ -76,6 +89,9 @@ func (in *Inbox) Receive(ctx context.Context, m Incoming) error {
 
 	stored := &dom.Message{ID: in.IDs.Next(), Role: dom.RoleUser, Content: in.content(ctx, u, m), TelegramID: m.MessageID,
 		CreatedAt: now(), ImageFileID: m.ImageFileID, DocumentFileID: m.DocumentFileID}
+	if r := m.ReplyTo; r != nil && stored.ImageFileID == "" {
+		stored.ImageFileID = r.ImageFileID // "and what is this?" under an old photo: she has to see it again
+	}
 	if err := in.Messages.Insert(ctx, u.ID, stored); err != nil {
 		return err
 	}
@@ -91,8 +107,51 @@ func (in *Inbox) Receive(ctx context.Context, m Incoming) error {
 	return nil
 }
 
-// content is the message as Dasyra sees it, attachments marked.
+// content is the message as Dasyra sees it: what it answers, whose words it is, then the text.
 func (in *Inbox) content(ctx context.Context, u *dom.User, m Incoming) string {
+	text := in.body(ctx, u, m)
+	if m.ForwardedFrom != "" {
+		text = "[forwarded from " + m.ForwardedFrom + "] " + text
+	}
+	if m.ReplyTo != nil {
+		text = in.repliedTo(ctx, u, m.ReplyTo) + " " + text
+	}
+	return text
+}
+
+// repliedTo names the message a reply points at: it may be long out of the history window.
+func (in *Inbox) repliedTo(ctx context.Context, u *dom.User, r *RepliedTo) string {
+	whose := "their own message"
+	switch {
+	case r.ByDasyra:
+		whose = "Dasyra's message"
+	case r.ForwardedFrom != "":
+		whose = "a message from " + r.ForwardedFrom
+	}
+	text := r.Text
+	if r.ImageFileID != "" {
+		text = "[photo] " + text
+	}
+	if r.Quote != "" {
+		text = r.Quote
+	} else if !r.ByDasyra && r.MessageID != 0 {
+		// As stored: with the transcript of a voice message and the read_document id of a file
+		stored, err := in.Messages.UserMessage(ctx, u.ID, r.MessageID)
+		if err != nil {
+			in.Log.Error("Failed to find the message a reply points at", "user_id", u.ID, "error", err)
+		}
+		if stored != "" {
+			text = stored
+		}
+	}
+	if text = strings.TrimSpace(text); text == "" {
+		return "[in reply to " + whose + "]"
+	}
+	return fmt.Sprintf("[in reply to %s: \"%s\"]", whose, strimWidth(text, repliedLimit))
+}
+
+// body is the message itself, attachments marked.
+func (in *Inbox) body(ctx context.Context, u *dom.User, m Incoming) string {
 	text := strings.TrimSpace(m.Text)
 	switch {
 	case m.ImageFileID != "":
