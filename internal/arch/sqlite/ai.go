@@ -66,6 +66,9 @@ func (r AISettings) DeleteProvider(ctx context.Context, id int64) error {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM ai_prices WHERE provider_id = ?", id); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM ai_accounts WHERE provider_id = ?", id); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, "DELETE FROM ai_providers WHERE id = ?", id)
 		return err
 	})

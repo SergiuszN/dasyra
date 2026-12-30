@@ -29,7 +29,7 @@ var retryPause = 3 * time.Second
 // Client is one provider. The OpenRouter kind sends its extras (provider sorting, reasoning, cache marks for
 // Anthropic models) and gets the cost back; the OpenAI kind sends only the standard fields, the Anthropic kind
 // speaks the Messages API (anthropic.go). Those two report no cost, so it is counted from the model's price set
-// in the panel.
+// in the panel. The ChatGPT kind runs on a subscription (chatgpt.go, responses.go).
 type Client struct {
 	Name       string // in the logs
 	Kind       string // dom.ProviderOpenRouter when empty
@@ -40,11 +40,12 @@ type Client struct {
 	Log        *slog.Logger
 	BaseURL    string // empty for OpenRouter and Anthropic themselves
 	HTTP       *http.Client
+	ChatGPT    *ChatGPT // the logins, for the ChatGPT kind
 }
 
 func (c *Client) Chat(ctx context.Context, r llm.Request) (llm.Message, error) {
 	m, err := c.try(ctx, r)
-	if err == nil || ctx.Err() != nil || errors.Is(err, errRefused) {
+	if err == nil || ctx.Err() != nil || errors.Is(err, errRefused) || errors.Is(err, errSubscription) {
 		return m, err
 	}
 	c.Log.Warn("AI call failed, retrying", "provider", c.name(), "error", err)
@@ -57,6 +58,9 @@ func (c *Client) Chat(ctx context.Context, r llm.Request) (llm.Message, error) {
 }
 
 func (c *Client) try(ctx context.Context, r llm.Request) (llm.Message, error) {
+	if c.Kind == dom.ProviderChatGPT {
+		return c.respond(ctx, r) // streamed, with its own timeouts
+	}
 	ctx, cancel := context.WithTimeout(ctx, chatTimeout)
 	defer cancel()
 	if c.anthropic() {
@@ -113,7 +117,8 @@ func (c *Client) post(ctx context.Context, url, contentType string, body io.Read
 func (c *Client) record(ctx context.Context, model string, u usage) {
 	payer := llm.PayerOf(ctx)
 	rec := u.record(model, payer)
-	if rec.Cost == 0 && c.Prices != nil && c.ProviderID > 0 {
+	rec.Subscription = c.Kind == dom.ProviderChatGPT
+	if rec.Cost == 0 && !rec.Subscription && c.Prices != nil && c.ProviderID > 0 {
 		price, err := c.Prices.Price(ctx, c.ProviderID, model)
 		if err != nil {
 			c.Log.Error("Failed to read the model price", "model", model, "error", err)

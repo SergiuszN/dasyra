@@ -134,3 +134,66 @@ func TestAnthropicProviderNeedsAKeyAndServesOnlyChatRoles(t *testing.T) {
 		t.Fatalf("saved roles, the model waits for its price: %s", body)
 	}
 }
+
+// fakeChatGPT logs in as soon as the page is asked for the second time.
+type fakeChatGPT struct {
+	login   *dom.AILogin
+	account *dom.AIAccount
+}
+
+func (f *fakeChatGPT) Account(context.Context, int64) (*dom.AIAccount, error) { return f.account, nil }
+func (f *fakeChatGPT) StartLogin(context.Context, int64) error {
+	f.login = &dom.AILogin{URL: "https://auth.example/device", Code: "ABCD-1234"}
+	return nil
+}
+func (f *fakeChatGPT) Login(int64) *dom.AILogin {
+	l := f.login
+	if l != nil {
+		f.login = nil
+		f.account = &dom.AIAccount{AccessToken: "secret-token", Email: "alex@example.com", Plan: "plus", Limits: []dom.AILimit{{Minutes: 300, UsedPercent: 12}, {Minutes: 10080, UsedPercent: 40}}}
+	}
+	return l
+}
+func (f *fakeChatGPT) CancelLogin(int64) { f.login = nil }
+func (f *fakeChatGPT) Models(context.Context, int64) ([]string, error) {
+	if f.account == nil {
+		return nil, errors.New("not logged in")
+	}
+	return []string{"gpt-6-luna", "gpt-6-sol"}, nil
+}
+
+func TestChatGPTProviderLogsInWithACodeAndNeedsNoPrice(t *testing.T) {
+	s, c := panel(t, "admin", "secret")
+	logIn(t, s, c)
+	_, page := get(t, c, s.URL+"/panel/ai")
+	token := csrf(t, page)
+	provider := url.Values{"csrf": {token}, "id": {"1"}, "name": {"My plan"}, "kind": {"chatgpt"}}
+
+	if _, body := post(t, c, s.URL+"/panel/ai/providers", url.Values{"csrf": {token}, "name": {"My plan"}, "kind": {"chatgpt"}}); !strings.Contains(body, "Provider saved.") || !strings.Contains(body, "Connect ChatGPT</button>") {
+		t.Fatalf("saved without a key: %s", body)
+	}
+	if _, body := post(t, c, s.URL+"/panel/ai/providers/check", provider); !strings.Contains(body, "not logged in") {
+		t.Fatal("a check before the login")
+	}
+	if status, _ := post(t, c, s.URL+"/panel/ai/providers/login", url.Values{"csrf": {"forged"}, "id": {"1"}}); status != http.StatusForbidden {
+		t.Fatalf("forged login: %d", status)
+	}
+	if _, body := post(t, c, s.URL+"/panel/ai/providers/login", provider); !strings.Contains(body, "ABCD-1234") || !strings.Contains(body, "https://auth.example/device") {
+		t.Fatalf("no code: %s", body)
+	}
+	if _, body := get(t, c, s.URL+"/panel/ai"); !strings.Contains(body, "alex@example.com (plus)") || !strings.Contains(body, "5 h limit: 12% used") || !strings.Contains(body, "7 days limit: 40% used") || strings.Contains(body, "secret-token") {
+		t.Fatalf("connected: %s", body)
+	}
+	if _, body := post(t, c, s.URL+"/panel/ai/providers/check", provider); !strings.Contains(body, "Models: gpt-6-luna, gpt-6-sol.") {
+		t.Fatal("the check lists the models")
+	}
+
+	roles := url.Values{"csrf": {token}, "provider_embedding": {"1"}, "model_embedding": {"x"}}
+	if status, _ := post(t, c, s.URL+"/panel/ai/roles", roles); status != http.StatusBadRequest {
+		t.Fatalf("embeddings on a subscription: %d", status)
+	}
+	roles = url.Values{"csrf": {token}, "provider_dasyra": {"1"}, "model_dasyra": {"gpt-6-luna"}}
+	if _, body := post(t, c, s.URL+"/panel/ai/roles", roles); !strings.Contains(body, "Roles saved") || strings.Contains(body, "No price for") {
+		t.Fatal("a subscription needs no price")
+	}
+}

@@ -152,6 +152,7 @@ type Usage struct {
 	ReasoningTokens  int
 	AudioSeconds     float64
 	Cost             float64
+	Subscription     bool // covered by a subscription, so no cost is right
 	Estimated        bool // Cost counted from a price set in the panel, the provider did not report it
 }
 
@@ -169,6 +170,17 @@ type AISettings interface {
 	Price(ctx context.Context, providerID int64, model string) (*AIPrice, error) // nil when not set
 	SavePrice(ctx context.Context, p AIPrice) error
 	DeletePrice(ctx context.Context, providerID int64, model string) error
+}
+
+// AIAccounts are the ChatGPT logins of the providers, global like AISettings. DeleteProvider drops them too.
+type AIAccounts interface {
+	Account(ctx context.Context, providerID int64) (*AIAccount, error) // nil when not logged in
+	SaveLogin(ctx context.Context, a AIAccount) error
+	// ClaimRefresh lets one process refresh the tokens, the others wait: two at once would log each other out
+	ClaimRefresh(ctx context.Context, a AIAccount, until time.Time) (bool, error)
+	// SaveRefresh stores what came of a refresh with the token old and ends the claim
+	SaveRefresh(ctx context.Context, a AIAccount, old string) error
+	SaveLimits(ctx context.Context, providerID int64, limits []AILimit) error
 }
 
 // Cookbooks are the recipe servers connected per user in the admin panel.

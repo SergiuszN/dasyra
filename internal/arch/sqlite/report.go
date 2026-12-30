@@ -30,7 +30,7 @@ type Group struct {
 const totalsColumns = `COUNT(*), COALESCE(SUM(cost), 0), COALESCE(SUM(prompt_tokens), 0), COALESCE(SUM(cached_tokens), 0),
 	COALESCE(SUM(cache_write_tokens), 0), COALESCE(SUM(completion_tokens), 0), COALESCE(SUM(reasoning_tokens), 0),
 	COALESCE(SUM(audio_seconds), 0), COALESCE(CAST(MAX(created_at) AS TEXT), ''), COALESCE(SUM(cost_estimated), 0),
-	COALESCE(SUM(cost = 0 AND cost_estimated = 0 AND (prompt_tokens > 0 OR audio_seconds > 0)), 0)`
+	COALESCE(SUM(cost = 0 AND cost_estimated = 0 AND subscription = 0 AND (prompt_tokens > 0 OR audio_seconds > 0)), 0)`
 
 func (t *Totals) fields() []any {
 	return []any{&t.Calls, &t.Cost, &t.PromptTokens, &t.CachedTokens, &t.CacheWriteTokens, &t.CompletionTokens, &t.ReasoningTokens, &t.AudioSeconds, &t.LastAt, &t.Estimated, &t.Unpriced}

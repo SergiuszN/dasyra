@@ -21,6 +21,7 @@ import (
 type Router struct {
 	Settings dom.AISettings
 	Default  *Client
+	ChatGPT  *ChatGPT
 	Log      *slog.Logger
 }
 
@@ -71,7 +72,7 @@ func (r *Router) route(ctx context.Context, m llm.Model) (*Client, llm.Model) {
 
 func (r *Router) client(p dom.AIProvider) *Client {
 	return &Client{Name: p.Name, Kind: p.Kind, Key: p.Key, BaseURL: p.BaseURL, ProviderID: p.ID, Prices: r.Settings,
-		Usage: r.Default.Usage, Log: r.Default.Log, HTTP: r.Default.HTTP}
+		Usage: r.Default.Usage, Log: r.Default.Log, HTTP: r.Default.HTTP, ChatGPT: r.ChatGPT}
 }
 
 const checkTimeout = 15 * time.Second

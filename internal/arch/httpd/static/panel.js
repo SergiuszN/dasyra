@@ -128,6 +128,7 @@
     $$('form.api').forEach(form => {
         const { name, kind, base_url: url, key } = form.elements;
         const update = () => {
+            $$('[data-api]', form).forEach(el => { el.hidden = kind.value === 'chatgpt'; });
             url.required = kind.value === 'openai';
             url.placeholder = url.required ? 'https://api.openai.com/v1' : 'Leave empty';
         };
@@ -137,9 +138,23 @@
             [kind.value, url.value] = [button.dataset.preset, button.dataset.url];
             name.value = button.textContent.trim();
             update();
-            key.focus();
+            (key.closest('[hidden]') ? name : key).focus();
         }));
     });
+
+    // A ChatGPT login finishes on another site: look for it, and reload once nothing is waiting
+    if (document.querySelector('[data-waiting]')) {
+        const look = setInterval(async () => {
+            try {
+                const answer = await fetch('/panel/ai');
+                const page = new DOMParser().parseFromString(await answer.text(), 'text/html');
+                if (!answer.ok || page.querySelector('[data-waiting]')) return;
+                clearInterval(look);
+                location.reload();
+            } catch { /* no connection, the next look may do */ }
+        }, 4000);
+    }
+
     // Prices: tokens or minutes, the filter applies at once, several can be deleted together
     $$('form.one-price').forEach(form => {
         const unit = form.querySelector('select[name$=_unit]');

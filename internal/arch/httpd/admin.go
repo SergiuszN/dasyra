@@ -30,6 +30,15 @@ type UsageReport interface {
 	FirstAt(ctx context.Context) (time.Time, error)
 }
 
+// ChatGPT logs providers in to a ChatGPT subscription, implemented by llmapi.ChatGPT.
+type ChatGPT interface {
+	Account(ctx context.Context, providerID int64) (*dom.AIAccount, error) // nil when not logged in
+	StartLogin(ctx context.Context, providerID int64) error
+	Login(providerID int64) *dom.AILogin // in progress or failed, nil when none
+	CancelLogin(providerID int64)
+	Models(ctx context.Context, providerID int64) ([]string, error)
+}
+
 // Admin is the panel with AI costs and tokens, overall and per user, and the models each role runs on.
 // It stays closed while Login or Password is empty.
 type Admin struct {
@@ -43,6 +52,7 @@ type Admin struct {
 	Cookbooks     dom.Cookbooks
 	CheckCookbook func(ctx context.Context, c dom.Cookbook) (string, error)
 	CheckAI       func(ctx context.Context, p dom.AIProvider) error // whether the provider answers with its key
+	ChatGPT       ChatGPT
 	// SuggestPrices finds models in OpenRouter's catalog, a hint for the prices form
 	SuggestPrices   func(ctx context.Context, models []string) (map[string]dom.AIPrice, error)
 	Login, Password string
@@ -84,6 +94,8 @@ func (a *Admin) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /panel/ai/providers", a.guard(a.saveProvider))
 	mux.HandleFunc("POST /panel/ai/providers/check", a.guard(a.checkProvider))
 	mux.HandleFunc("POST /panel/ai/providers/delete", a.guard(a.deleteProvider))
+	mux.HandleFunc("POST /panel/ai/providers/login", a.guard(a.startChatGPTLogin))
+	mux.HandleFunc("POST /panel/ai/providers/login/cancel", a.guard(a.cancelChatGPTLogin))
 	mux.HandleFunc("POST /panel/ai/roles", a.guard(a.saveRoles))
 	mux.HandleFunc("GET /panel/prices", a.guard(a.pricesPage))
 	mux.HandleFunc("POST /panel/prices", a.guard(a.savePrices))

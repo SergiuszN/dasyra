@@ -48,7 +48,7 @@ func build(work context.Context, cfg Config, db *sqlite.DB, log *slog.Logger, be
 	users, messages, memories, events := sqlite.Users{DB: db}, sqlite.Messages{DB: db}, sqlite.Memories{DB: db}, sqlite.Events{DB: db}
 	toolCalls, notes, todos := sqlite.ToolCalls{DB: db}, sqlite.Notes{DB: db}, sqlite.Todos{DB: db}
 	cookbooks, cookbook := sqlite.Cookbooks{DB: db}, mealie.New()
-	ai := &llmapi.Router{Settings: sqlite.AISettings{DB: db}, Log: log,
+	ai := &llmapi.Router{Settings: sqlite.AISettings{DB: db}, Log: log, ChatGPT: &llmapi.ChatGPT{Accounts: sqlite.AIAccounts{DB: db}, Log: log},
 		Default: &llmapi.Client{Key: cfg.OpenRouterKey, Usage: sqlite.UsageLog{DB: db}, Log: log}}
 	chat := &telegram.Client{Token: cfg.TelegramToken, Log: log}
 	var messenger app.Messenger = chat
@@ -189,7 +189,7 @@ func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("POST /telegram/webhook", &telegram.Webhook{Secret: a.Config.WebhookSecret, Inbox: a.Inbox, Log: a.Log})
 	admin := &httpd.Admin{Report: sqlite.Report{DB: a.DB}, Users: a.Users, Invites: a.Invites, BotName: a.Telegram.Username,
-		AI: sqlite.AISettings{DB: a.DB}, Plans: sqlite.Settings{DB: a.DB}, CheckAI: a.AI.Check,
+		AI: sqlite.AISettings{DB: a.DB}, Plans: sqlite.Settings{DB: a.DB}, CheckAI: a.AI.Check, ChatGPT: a.AI.ChatGPT,
 		Cookbooks: sqlite.Cookbooks{DB: a.DB}, CheckCookbook: a.Cookbook.Check, SuggestPrices: a.AI.SuggestPrices,
 		Login: a.Config.AdminLogin, Password: a.Config.AdminPassword, Log: a.Log}
 	admin.Register(mux)

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"dasyra/internal/app/llm"
 	"dasyra/internal/arch/sqlite"
@@ -39,6 +40,43 @@ type providerRow struct {
 	Uses              []string // labels of the roles running on it
 	Form              providerForm
 	Open              bool // its form is open: it was just checked or failed to save
+	ChatGPT           *chatGPTView
+}
+
+// chatGPTView is the login of a provider that runs on a subscription.
+type chatGPTView struct {
+	Account *dom.AIAccount // nil when not logged in
+	Login   *dom.AILogin   // in progress or failed
+}
+
+func (v chatGPTView) Waiting() bool { return v.Login != nil && v.Login.Error == "" }
+
+func (v chatGPTView) Working() bool { return v.Account != nil && v.Account.Revoked == "" }
+
+func (v chatGPTView) State() string {
+	switch {
+	case v.Working():
+		return "connected"
+	case v.Account != nil:
+		return "login expired"
+	}
+	return "not connected"
+}
+
+// limitLine is a usage window in words: "5 h limit: 12% used, resets 30 Dec 14:20".
+func limitLine(l dom.AILimit) string {
+	window := "Limit"
+	switch {
+	case l.Minutes >= 24*60:
+		window = count(l.Minutes/(24*60), "day") + " limit"
+	case l.Minutes > 0:
+		window = strconv.Itoa(l.Minutes/60) + " h limit"
+	}
+	line := window + ": " + strconv.Itoa(int(l.UsedPercent)) + "% used"
+	if !l.ResetsAt.IsZero() {
+		line += ", resets " + l.ResetsAt.In(time.Local).Format("2 Jan 15:04")
+	}
+	return line
 }
 
 // providerForm fills the provider fields, the key is never put back into the page.
@@ -69,7 +107,8 @@ func (r roleRow) Changed() bool { return !r.Set.Default() }
 
 type option struct{ Value, Label string }
 
-var kinds = []option{{dom.ProviderOpenRouter, "OpenRouter"}, {dom.ProviderOpenAI, "OpenAI-compatible"}, {dom.ProviderAnthropic, "Anthropic"}}
+var kinds = []option{{dom.ProviderOpenRouter, "OpenRouter"}, {dom.ProviderOpenAI, "OpenAI-compatible"}, {dom.ProviderAnthropic, "Anthropic"},
+	{dom.ProviderChatGPT, "ChatGPT subscription"}}
 
 var efforts = []option{{"none", "none"}, {"low", "low"}, {"medium", "medium"}, {"high", "high"}, {"xhigh", "xhigh"}}
 
@@ -175,6 +214,15 @@ func (a *Admin) showAI(w http.ResponseWriter, r *http.Request, sess *session, st
 				row.Uses = append(row.Uses, roleInfo[m.Role][0])
 			}
 		}
+		if p.Kind == dom.ProviderChatGPT {
+			account, err := a.ChatGPT.Account(ctx, p.ID)
+			if err != nil {
+				a.fail(w, err)
+				return
+			}
+			row.ChatGPT = &chatGPTView{Account: account, Login: a.ChatGPT.Login(p.ID)}
+			row.Open = !row.ChatGPT.Working() || row.ChatGPT.Login != nil
+		}
 		row.Key = "" // never reaches the page
 		v.Providers = append(v.Providers, row)
 	}
@@ -238,6 +286,10 @@ func (a *Admin) checkProvider(w http.ResponseWriter, r *http.Request, sess *sess
 		a.renderAIDraft(w, r, sess, http.StatusBadRequest, "", problem, p)
 		return
 	}
+	if p.Kind == dom.ProviderChatGPT {
+		a.checkChatGPT(w, r, sess, p)
+		return
+	}
 	if err := a.CheckAI(r.Context(), p); err != nil {
 		a.renderAIDraft(w, r, sess, http.StatusOK, "", p.Name+": no answer: "+err.Error(), p)
 		return
@@ -249,12 +301,59 @@ func (a *Admin) checkProvider(w http.ResponseWriter, r *http.Request, sess *sess
 	a.renderAIDraft(w, r, sess, http.StatusOK, notice, "", p)
 }
 
+// checkChatGPT asks for the models of the subscription: it shows that the login works and what to type in the roles.
+func (a *Admin) checkChatGPT(w http.ResponseWriter, r *http.Request, sess *session, p dom.AIProvider) {
+	if p.ID == 0 {
+		a.renderAIDraft(w, r, sess, http.StatusOK, "", "Add the provider first, then connect ChatGPT.", p)
+		return
+	}
+	models, err := a.ChatGPT.Models(r.Context(), p.ID)
+	if err != nil {
+		a.renderAIDraft(w, r, sess, http.StatusOK, "", p.Name+": "+err.Error(), p)
+		return
+	}
+	a.renderAIDraft(w, r, sess, http.StatusOK, p.Name+": the login works. Models: "+strings.Join(models, ", ")+".", "", p)
+}
+
+func (a *Admin) startChatGPTLogin(w http.ResponseWriter, r *http.Request, sess *session) {
+	if !sess.validCSRF(r.PostFormValue("csrf")) {
+		a.renderAI(w, r, sess, http.StatusForbidden, "", "The form has expired, please try again.")
+		return
+	}
+	id, _ := strconv.ParseInt(r.PostFormValue("id"), 10, 64)
+	p, err := a.AI.Provider(r.Context(), id)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	if p == nil || p.Kind != dom.ProviderChatGPT {
+		a.renderAI(w, r, sess, http.StatusBadRequest, "", "This is not a ChatGPT provider.")
+		return
+	}
+	if err := a.ChatGPT.StartLogin(r.Context(), id); err != nil {
+		a.renderAI(w, r, sess, http.StatusOK, "", p.Name+": the login did not start: "+err.Error())
+		return
+	}
+	http.Redirect(w, r, "/panel/ai#providers", http.StatusFound)
+}
+
+func (a *Admin) cancelChatGPTLogin(w http.ResponseWriter, r *http.Request, sess *session) {
+	if !sess.validCSRF(r.PostFormValue("csrf")) {
+		a.renderAI(w, r, sess, http.StatusForbidden, "", "The form has expired, please try again.")
+		return
+	}
+	id, _ := strconv.ParseInt(r.PostFormValue("id"), 10, 64)
+	a.ChatGPT.CancelLogin(id)
+	http.Redirect(w, r, "/panel/ai#providers", http.StatusFound)
+}
+
 func (a *Admin) deleteProvider(w http.ResponseWriter, r *http.Request, sess *session) {
 	if !sess.validCSRF(r.PostFormValue("csrf")) {
 		a.renderAI(w, r, sess, http.StatusForbidden, "", "The form has expired, please try again.")
 		return
 	}
 	id, _ := strconv.ParseInt(r.PostFormValue("id"), 10, 64)
+	a.ChatGPT.CancelLogin(id)
 	if err := a.AI.DeleteProvider(r.Context(), id); err != nil {
 		a.fail(w, err)
 		return
@@ -280,6 +379,9 @@ func (a *Admin) providerFromForm(r *http.Request) (dom.AIProvider, string) {
 			p.Key = saved.Key
 		}
 	}
+	if p.Kind == dom.ProviderChatGPT {
+		p.BaseURL, p.Key = "", "" // it logs in instead
+	}
 	switch {
 	case p.Name == "" || len([]rune(p.Name)) > 64:
 		return p, "A name is required, up to 64 characters."
@@ -289,7 +391,7 @@ func (a *Admin) providerFromForm(r *http.Request) (dom.AIProvider, string) {
 		return p, "An OpenAI-compatible provider needs a base URL, for example https://api.openai.com/v1."
 	case p.BaseURL != "" && !webURL(p.BaseURL):
 		return p, "The base URL must start with http:// or https://."
-	case p.Kind != dom.ProviderOpenAI && p.Key == "":
+	case p.Kind != dom.ProviderOpenAI && p.Kind != dom.ProviderChatGPT && p.Key == "":
 		return p, kindLabel(p.Kind) + " needs a key."
 	}
 	return p, ""
@@ -354,6 +456,9 @@ func (a *Admin) roleFromForm(ctx context.Context, r *http.Request, m llm.Model) 
 		}
 		if p.Kind == dom.ProviderAnthropic && (m.Role == llm.RoleTranscription || m.Role == llm.RoleEmbedding) {
 			return role, "Anthropic has no transcription or embedding models."
+		}
+		if p.Kind == dom.ProviderChatGPT && (m.Role == llm.RoleTranscription || m.Role == llm.RoleEmbedding) {
+			return role, "a ChatGPT subscription has no transcription or embedding models."
 		}
 		// The default ids are OpenRouter's (vendor/model), another API would not know them
 		if p.Kind != dom.ProviderOpenRouter && role.Model == "" {

@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"testing"
+	"time"
 
 	"dasyra/internal/dom"
 )
@@ -55,5 +56,45 @@ func TestPricesAndEstimatedUsage(t *testing.T) {
 	must(t, ai.DeleteProvider(ctx, p.ID))
 	if prices, _ := ai.Prices(ctx); len(prices) != 0 {
 		t.Fatalf("prices of a deleted provider stay: %+v", prices)
+	}
+}
+
+func TestAIAccountRefreshIsClaimedByOneAndLosesToANewLogin(t *testing.T) {
+	db := openTest(t)
+	ai, accounts := AISettings{db}, AIAccounts{db}
+	must(t, accounts.SaveLogin(ctx, dom.AIAccount{ProviderID: 9, AccessToken: "a", RefreshToken: "r"}))
+	if a, err := accounts.Account(ctx, 9); a != nil || err != nil {
+		t.Fatalf("a login without its provider: %+v %v", a, err)
+	}
+
+	p := &dom.AIProvider{Name: "My plan", Kind: dom.ProviderChatGPT}
+	must(t, ai.SaveProvider(ctx, p))
+	old := dom.AIAccount{ProviderID: p.ID, AccessToken: "a1", RefreshToken: "r1", ExpiresAt: time.Unix(1000, 0)}
+	must(t, accounts.SaveLogin(ctx, old))
+	must(t, accounts.SaveLimits(ctx, p.ID, []dom.AILimit{{Minutes: 300, UsedPercent: 12}}))
+	first, _ := accounts.ClaimRefresh(ctx, old, time.Now().Add(time.Minute))
+	second, _ := accounts.ClaimRefresh(ctx, old, time.Now().Add(time.Minute))
+	if !first || second {
+		t.Fatalf("claims %v %v", first, second)
+	}
+	fresh := old
+	fresh.AccessToken, fresh.RefreshToken = "a2", "r2"
+	must(t, accounts.SaveRefresh(ctx, fresh, "r1"))
+	must(t, accounts.SaveRefresh(ctx, old, "r1")) // late, the token is not r1 any more
+	a, err := accounts.Account(ctx, p.ID)
+	if err != nil || a.AccessToken != "a2" || !a.ExpiresAt.Equal(old.ExpiresAt) || len(a.Limits) != 1 || a.LimitsAt.IsZero() {
+		t.Fatalf("account %+v %v", a, err)
+	}
+	if free, _ := accounts.ClaimRefresh(ctx, *a, time.Now().Add(time.Minute)); !free {
+		t.Fatal("a saved refresh ends the claim")
+	}
+
+	must(t, UsageLog{db}.Record(ctx, dom.Usage{Purpose: "chat", Model: "gpt-6-luna", PromptTokens: 10, Subscription: true}))
+	if totals, err := (Report{db}).Totals(ctx, Filter{}); err != nil || totals.Unpriced != 0 || totals.Calls != 1 {
+		t.Fatalf("totals %+v %v", totals, err)
+	}
+	must(t, ai.DeleteProvider(ctx, p.ID))
+	if a, _ := accounts.Account(ctx, p.ID); a != nil {
+		t.Fatal("the login of a deleted provider stays")
 	}
 }

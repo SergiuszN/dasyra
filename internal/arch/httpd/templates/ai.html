@@ -8,14 +8,35 @@
             {{range $.Kinds}}<option value="{{.Value}}"{{if eq .Value $.Kind}} selected{{end}}>{{.Label}}</option>{{end}}
         </select>
     </label>
-    <label class="field">Base URL
+    <label class="field" data-api>Base URL
         <input name="base_url" type="url" value="{{.BaseURL}}">
     </label>
-    <label class="field">Key
+    <label class="field" data-api>Key
         <input name="key" type="password" autocomplete="off" placeholder="{{if .ID}}{{.Masked}}, leave empty to keep{{end}}">
     </label>
 </div>
 <div class="result"></div>
+{{end}}
+
+{{define "chatgpt"}}
+<div class="account">
+    {{if .Waiting}}
+    <div data-waiting>
+        <p>Open <a href="{{.Login.URL}}" target="_blank" rel="noopener">{{.Login.URL}}</a>, log in to ChatGPT and enter the code</p>
+        <p class="code">{{.Login.Code}}</p>
+        <p class="hint">Waiting until {{clock .Login.Until}}. Reload the page when done if it does not change by itself</p>
+    </div>
+    <button class="btn small" type="submit" formaction="/panel/ai/providers/login/cancel" formnovalidate>Cancel the login</button>
+    {{else}}
+    {{with .Login}}<p class="hint">The login failed: {{.Error}}</p>{{end}}
+    {{with .Account}}
+    <p>{{if .Revoked}}The login has expired: {{end}}{{.Email}}{{with .Plan}} ({{.}}){{end}}</p>
+    {{range .Limits}}<p class="hint">{{limit .}}</p>{{end}}
+    {{if .Limits}}<p class="hint">As of {{ago .LimitsAt}}</p>{{end}}
+    {{end}}
+    <button class="btn small{{if not .Working}} primary{{end}}" type="submit" formaction="/panel/ai/providers/login" formnovalidate>{{if .Account}}Log in again{{else}}Connect ChatGPT{{end}}</button>
+    {{end}}
+</div>
 {{end}}
 
 {{define "ai"}}{{template "top" .}}
@@ -81,12 +102,13 @@
     {{range .Providers}}
         <details class="provider"{{if .Open}} open{{end}}>
             <summary>
-                <div><span class="name">{{.Name}}</span><span class="hint">{{.KindLabel}} · key {{.Masked}} · {{if .Uses}}runs {{range $i, $u := .Uses}}{{if $i}}, {{end}}{{$u}}{{end}}{{else}}not used{{end}}</span></div>
+                <div><span class="name">{{.Name}}</span><span class="hint">{{.KindLabel}} · {{with .ChatGPT}}{{.State}}{{else}}key {{.Masked}}{{end}} · {{if .Uses}}runs {{range $i, $u := .Uses}}{{if $i}}, {{end}}{{$u}}{{end}}{{else}}not used{{end}}</span></div>
                 <span class="more muted">Edit</span>
             </summary>
             <form class="api" method="post" action="/panel/ai/providers">
                 <input type="hidden" name="csrf" value="{{$.CSRF}}">
                 <input type="hidden" name="id" value="{{.ID}}">
+                {{with .ChatGPT}}{{template "chatgpt" .}}{{end}}
                 {{template "provider-fields" .Form}}
                 <div class="actions">
                     <button class="btn primary" type="submit">Save</button>
@@ -103,6 +125,7 @@
             <input type="hidden" name="csrf" value="{{.CSRF}}">
             <div class="presets">
                 <button class="btn small" type="button" data-preset="anthropic" data-url="">Anthropic</button>
+                <button class="btn small" type="button" data-preset="chatgpt" data-url="">ChatGPT subscription</button>
                 <button class="btn small" type="button" data-preset="openai" data-url="https://api.openai.com/v1">OpenAI</button>
                 <button class="btn small" type="button" data-preset="openai" data-url="https://api.z.ai/api/paas/v4">GLM</button>
                 <button class="btn small" type="button" data-preset="openai" data-url="https://api.deepseek.com">DeepSeek</button>
@@ -121,7 +144,8 @@
         <summary>Types, model names and keys</summary>
         <p>OpenAI-compatible is any API in the OpenAI <code>/chat/completions</code> format, also Groq, vLLM and LiteLLM. Only standard fields are sent to it.</p>
         <p>Anthropic takes a key from console.anthropic.com and its own model names: <code>claude-haiku-5-5</code>, not <code>anthropic/claude-haiku-5.5</code>.</p>
-        <p>Neither reports the cost, it is counted from the <a href="/panel/prices">prices</a> you set. Keys are stored in the database and its backups and never shown.</p>
+        <p>ChatGPT subscription has no key: add it, press Connect ChatGPT and enter the code. Check then lists its models. Calls cost nothing but use up the limits of the plan, shared with ChatGPT and Codex. At the limit the roles on it stop answering until it resets.</p>
+        <p>OpenAI-compatible and Anthropic do not report the cost, it is counted from the <a href="/panel/prices">prices</a> you set. Keys and logins are stored in the database and its backups and never shown.</p>
     </details>
 </section>
 {{template "end"}}{{end}}

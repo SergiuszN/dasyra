@@ -1,13 +1,17 @@
 package dom
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
 
 // Provider kinds: OpenRouter, any API speaking the OpenAI chat completions format (OpenAI, GLM, DeepSeek, Groq,
-// Ollama, vLLM, LiteLLM...), and Anthropic's own Messages API.
+// Ollama, vLLM, LiteLLM...), Anthropic's own Messages API, and a ChatGPT subscription, logged in instead of a key.
 const (
 	ProviderOpenRouter = "openrouter"
 	ProviderOpenAI     = "openai"
 	ProviderAnthropic  = "anthropic"
+	ProviderChatGPT    = "chatgpt"
 )
 
 // AIProvider is an API the models are called through, added with its key in the admin panel.
@@ -25,6 +29,33 @@ func (p AIProvider) MaskedKey() string {
 		return "no key"
 	}
 	return Mask(p.Key)
+}
+
+// AIAccount is the ChatGPT login of a provider of the ChatGPT kind.
+type AIAccount struct {
+	ProviderID   int64
+	AccessToken  string
+	RefreshToken string // a new one comes with every refresh, the old one stops working
+	AccountID    string
+	Email, Plan  string
+	ExpiresAt    time.Time // of the access token
+	Revoked      string    // why only a new login helps, empty while the login works
+	Limits       []AILimit // as of the last call
+	LimitsAt     time.Time
+}
+
+// AILimit is one usage window of a subscription.
+type AILimit struct {
+	Minutes     int
+	UsedPercent float64
+	ResetsAt    time.Time
+}
+
+// AILogin is a login in progress: the user opens URL and types in Code.
+type AILogin struct {
+	URL, Code string
+	Until     time.Time
+	Error     string // it failed, nothing is waiting any more
 }
 
 // AIRole is what one role (Dasyra, reflection, web search...) runs on. ProviderID 0 is OpenRouter with the key

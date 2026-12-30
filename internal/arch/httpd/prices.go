@@ -114,7 +114,9 @@ func priceRows(providers []dom.AIProvider, roles map[string]dom.AIRole, prices [
 	return rows
 }
 
-func needsPrices(p dom.AIProvider) bool { return p.Kind != dom.ProviderOpenRouter }
+func needsPrices(p dom.AIProvider) bool {
+	return p.Kind != dom.ProviderOpenRouter && p.Kind != dom.ProviderChatGPT // a subscription has no price per call
+}
 
 // priceFilter is what the list is narrowed to. It travels in the address, and in the forms as "back", so saving
 // a price returns to the same place in the list.
