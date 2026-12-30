@@ -40,7 +40,8 @@ type Client struct {
 	Log        *slog.Logger
 	BaseURL    string // empty for OpenRouter and Anthropic themselves
 	HTTP       *http.Client
-	ChatGPT    *ChatGPT // the logins, for the ChatGPT kind
+	routing    *dom.OpenRouterRouting // per-role OpenRouter chat preferences
+	ChatGPT    *ChatGPT               // the logins, for the ChatGPT kind
 }
 
 func (c *Client) Chat(ctx context.Context, r llm.Request) (llm.Message, error) {
@@ -66,7 +67,17 @@ func (c *Client) try(ctx context.Context, r llm.Request) (llm.Message, error) {
 	if c.anthropic() {
 		return c.messages(ctx, r)
 	}
-	body, err := json.Marshal(encode(r, c.openRouter()))
+	wire := encode(r, c.openRouter())
+	if c.openRouter() && c.routing != nil {
+		routing := *c.routing
+		if routing.Sort == "auto" || (routing.Sort == "" && len(routing.Order) > 0) {
+			routing.Sort = ""
+		} else if routing.Sort == "" {
+			routing.Sort = "price"
+		}
+		wire.Provider = &routing
+	}
+	body, err := json.Marshal(wire)
 	if err != nil {
 		return llm.Message{}, err
 	}

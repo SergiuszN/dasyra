@@ -65,11 +65,12 @@ type AIRole struct {
 	ProviderID int64
 	Model      string
 	Effort     string
+	Routing    *OpenRouterRouting
 }
 
 // Default reports whether the role changes nothing, so it need not be stored.
 func (r AIRole) Default() bool {
-	return r.ProviderID == 0 && strings.TrimSpace(r.Model) == "" && r.Effort == ""
+	return r.ProviderID == 0 && strings.TrimSpace(r.Model) == "" && r.Effort == "" && r.Routing == nil
 }
 
 // AIPrice is what a model costs at a provider that does not report the cost itself, in USD per million tokens

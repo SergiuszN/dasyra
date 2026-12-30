@@ -36,6 +36,16 @@ func panel(t *testing.T, login, password string) (*httptest.Server, *http.Client
 
 	admin := &Admin{Report: sqlite.Report{DB: db}, Users: sqlite.Users{DB: db}, Invites: sqlite.Invites{DB: db}, AI: sqlite.AISettings{DB: db}, Plans: sqlite.Settings{DB: db}, CheckAI: checkAI, ChatGPT: &fakeChatGPT{}, SuggestPrices: suggestPrices,
 		Cookbooks: sqlite.Cookbooks{DB: db}, CheckCookbook: checkCookbook,
+		RouterEndpoints: func(_ context.Context, model string) ([]dom.RouterEndpoint, error) {
+			if model != "vendor/model" {
+				return nil, nil
+			}
+			return []dom.RouterEndpoint{
+				{Tag: "paid-provider", Prices: map[string]float64{"input_cache_read": 0.1}},
+				{Tag: "unknown-provider"},
+				{Tag: "free-provider", Prices: map[string]float64{"input_cache_read": 0}},
+			}, nil
+		},
 		Login: login, Password: password,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), pause: time.Millisecond}
 	mux := http.NewServeMux()

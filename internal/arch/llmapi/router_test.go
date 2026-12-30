@@ -167,3 +167,73 @@ func TestSuggestPricesFindsModelsByName(t *testing.T) {
 		t.Fatalf("prices %+v", found)
 	}
 }
+
+func TestRouterAppliesOpenRouterRoutingPerRole(t *testing.T) {
+	ep := newEndpoint(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	no := false
+	prefs := &dom.OpenRouterRouting{
+		Order: []string{"deepinfra/turbo", "together"}, Quantizations: []string{"fp8"},
+		AllowFallbacks: &no, MaxPrice: map[string]json.Number{"prompt": "0"},
+		MaxLatency: json.RawMessage(`{"p90":2}`),
+	}
+	r := &Router{Log: log, Default: &Client{Key: "env-key", BaseURL: ep.URL, Usage: &usageLog{}, Log: log},
+		Settings: settings{
+			providers: map[int64]dom.AIProvider{1: {ID: 1, Kind: dom.ProviderOpenRouter, BaseURL: ep.URL, Key: "other"}},
+			roles: map[string]dom.AIRole{
+				llm.RoleDasyra:  {Routing: prefs},
+				llm.RoleExpert:  {ProviderID: 1, Routing: &dom.OpenRouterRouting{Sort: "throughput"}},
+				llm.RoleBrowser: {Routing: &dom.OpenRouterRouting{Sort: "auto"}},
+			},
+		}}
+	chat := func(model llm.Model) map[string]any {
+		t.Helper()
+		if _, err := r.Chat(context.Background(), llm.Request{Model: model, Messages: []llm.Message{llm.User("hi")}}); err != nil {
+			t.Fatal(err)
+		}
+		return ep.body["provider"].(map[string]any)
+	}
+	got := chat(llm.Dasyra)
+	if got["sort"] != nil || got["allow_fallbacks"] != false ||
+		got["order"].([]any)[0] != "deepinfra/turbo" || got["order"].([]any)[1] != "together" ||
+		got["quantizations"].([]any)[0] != "fp8" || got["max_price"].(map[string]any)["prompt"] != float64(0) ||
+		got["preferred_max_latency"].(map[string]any)["p90"] != float64(2) {
+		t.Fatalf("provider payload: %v", got)
+	}
+	if got = chat(llm.Expert); got["sort"] != "throughput" || got["order"] != nil || ep.auth != "Bearer other" {
+		t.Fatalf("configured OpenRouter connection: %v", got)
+	}
+	if got = chat(llm.Browser); got["sort"] != nil {
+		t.Fatalf("automatic routing should omit sort: %v", got)
+	}
+	if got = chat(llm.DasyraCheckIn); got["sort"] != "price" || got["order"] != nil {
+		t.Fatalf("untouched role: %v", got)
+	}
+}
+
+func TestRouterEndpointsPreserveFreeAndUnpublishedPrices(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/models/vendor/model:free/endpoints" || r.Header.Get("Authorization") != "" {
+			t.Errorf("unexpected catalog request: %s", r.URL.Path)
+		}
+		_, _ = io.WriteString(w, `{"data":{"endpoints":[
+			{"tag":"provider/fp8","quantization":"fp8","pricing":{"prompt":"0.000002","input_cache_read":"0","input_cache_write":"0.0000003"}},
+			{"tag":"other","pricing":{"prompt":"-1"}}
+		]}}`)
+	}))
+	defer s.Close()
+	r := &Router{Default: &Client{BaseURL: s.URL, Key: "secret"}}
+	rows, err := r.Endpoints(context.Background(), "vendor/model:free")
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("endpoint lookup: %v %v", rows, err)
+	}
+	first := rows[0]
+	if free, listed := first.Prices["input_cache_read"]; !listed || free != 0 ||
+		first.Prices["prompt"] != 2 || first.Prices["input_cache_write"] != 0.3 ||
+		first.Tag != "provider/fp8" || first.Quantization != "fp8" || len(rows[1].Prices) != 0 {
+		t.Fatalf("endpoint prices: %v", rows)
+	}
+	if _, err := r.Endpoints(context.Background(), "vendor/../key"); err == nil {
+		t.Fatal("invalid model path accepted")
+	}
+}

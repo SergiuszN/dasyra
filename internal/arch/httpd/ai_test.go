@@ -197,3 +197,52 @@ func TestChatGPTProviderLogsInWithACodeAndNeedsNoPrice(t *testing.T) {
 		t.Fatal("a subscription needs no price")
 	}
 }
+
+func TestOpenRouterRoleRouting(t *testing.T) {
+	s, c := panel(t, "admin", "secret")
+	logIn(t, s, c)
+	_, page := get(t, c, s.URL+"/panel/ai")
+	token := csrf(t, page)
+	form := url.Values{
+		"csrf":                         {token},
+		"routing_dasyra_order":         {"deepinfra/turbo, together"},
+		"routing_dasyra_quantizations": {"fp8, bf16"},
+		"routing_dasyra_no_fallbacks":  {"1"},
+		"routing_dasyra_prompt":        {"0"},
+		"routing_dasyra_max_latency":   {`{"p90":2}`},
+	}
+	status, body := post(t, c, s.URL+"/panel/ai/roles", form)
+	if status != http.StatusOK || !strings.Contains(body, `name="routing_dasyra_order" value="deepinfra/turbo, together"`) ||
+		!strings.Contains(body, `name="routing_dasyra_quantizations" value="fp8, bf16"`) ||
+		!strings.Contains(body, `name="routing_dasyra_prompt" value="0"`) ||
+		!strings.Contains(body, `name="routing_dasyra_no_fallbacks" value="1" checked`) {
+		t.Fatalf("routing did not round-trip, status %d", status)
+	}
+	form.Set("routing_dasyra_quantizations", "typo")
+	status, body = post(t, c, s.URL+"/panel/ai/roles", form)
+	if status != http.StatusBadRequest || !strings.Contains(body, "unknown OpenRouter quantization") ||
+		!strings.Contains(body, `name="routing_dasyra_quantizations" value="typo"`) {
+		t.Fatalf("invalid quantization did not keep the draft, status %d", status)
+	}
+	_, body = get(t, c, s.URL+"/panel/ai")
+	if !strings.Contains(body, `name="routing_dasyra_quantizations" value="fp8, bf16"`) {
+		t.Fatal("invalid draft replaced the saved quantizations")
+	}
+	_, body = post(t, c, s.URL+"/panel/ai/roles", url.Values{"csrf": {token}})
+	if !strings.Contains(body, `name="routing_dasyra_order" value=""`) {
+		t.Fatal("clearing the form did not reset the routing")
+	}
+}
+
+func TestEndpointPricesByCacheRead(t *testing.T) {
+	s, c := panel(t, "admin", "secret")
+	logIn(t, s, c)
+	status, body := get(t, c, s.URL+"/panel/ai?endpoint_model=vendor/model")
+	if status != http.StatusOK {
+		t.Fatalf("endpoint lookup returned status %d", status)
+	}
+	free, paid, unknown := strings.Index(body, "free-provider"), strings.Index(body, "paid-provider"), strings.Index(body, "unknown-provider")
+	if free < 0 || paid <= free || unknown <= paid {
+		t.Fatal("endpoints should be sorted by cache read price with unpublished prices last")
+	}
+}

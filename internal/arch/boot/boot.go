@@ -190,7 +190,7 @@ func (a *App) Handler() http.Handler {
 	mux.Handle("POST /telegram/webhook", &telegram.Webhook{Secret: a.Config.WebhookSecret, Inbox: a.Inbox, Log: a.Log})
 	admin := &httpd.Admin{Report: sqlite.Report{DB: a.DB}, Users: a.Users, Invites: a.Invites, BotName: a.Telegram.Username,
 		AI: sqlite.AISettings{DB: a.DB}, Plans: sqlite.Settings{DB: a.DB}, CheckAI: a.AI.Check, ChatGPT: a.AI.ChatGPT,
-		Cookbooks: sqlite.Cookbooks{DB: a.DB}, CheckCookbook: a.Cookbook.Check, SuggestPrices: a.AI.SuggestPrices,
+		Cookbooks: sqlite.Cookbooks{DB: a.DB}, CheckCookbook: a.Cookbook.Check, SuggestPrices: a.AI.SuggestPrices, RouterEndpoints: a.AI.Endpoints,
 		Login: a.Config.AdminLogin, Password: a.Config.AdminPassword, Log: a.Log}
 	admin.Register(mux)
 	return mux

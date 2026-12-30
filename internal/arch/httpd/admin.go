@@ -49,10 +49,11 @@ type Admin struct {
 	AI      dom.AISettings
 	Plans   dom.CheckInPlans
 	// Cookbooks are the recipe servers connected per user, CheckCookbook says whose the token is
-	Cookbooks     dom.Cookbooks
-	CheckCookbook func(ctx context.Context, c dom.Cookbook) (string, error)
-	CheckAI       func(ctx context.Context, p dom.AIProvider) error // whether the provider answers with its key
-	ChatGPT       ChatGPT
+	Cookbooks       dom.Cookbooks
+	CheckCookbook   func(ctx context.Context, c dom.Cookbook) (string, error)
+	CheckAI         func(ctx context.Context, p dom.AIProvider) error // whether the provider answers with its key
+	ChatGPT         ChatGPT
+	RouterEndpoints func(ctx context.Context, model string) ([]dom.RouterEndpoint, error)
 	// SuggestPrices finds models in OpenRouter's catalog, a hint for the prices form
 	SuggestPrices   func(ctx context.Context, models []string) (map[string]dom.AIPrice, error)
 	Login, Password string

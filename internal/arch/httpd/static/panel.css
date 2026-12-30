@@ -336,3 +336,11 @@ dialog .actions { justify-content: flex-end; margin-top: 24px; }
     table.cards td .track { margin-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+
+.routing { grid-column: 1 / -1; order: 4; }
+.routing summary { cursor: pointer; color: var(--ink-2); font-size: 13px; }
+.routing .fields { margin: 12px 0; }
+.routing-flags { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; }
+.routing-flags label { display: flex; align-items: center; gap: 6px; }
+.routing-flags input { width: auto; }

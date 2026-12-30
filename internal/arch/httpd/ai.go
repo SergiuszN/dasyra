@@ -27,6 +27,7 @@ type aiView struct {
 	Known     []string // model ids offered while typing
 	// The form shows values that are not saved yet
 	RolesDraft bool
+	Endpoints  endpointView
 }
 
 type roleGroup struct {
@@ -98,6 +99,7 @@ type roleRow struct {
 	Key, Label, Hint string
 	Default          llm.Model
 	Set              dom.AIRole
+	Routing          routingForm
 	NoEffort         bool    // transcription and embeddings have none
 	Cost             float64 // of the last 30 days
 	Calls            int
@@ -152,7 +154,11 @@ var notices = map[string]string{"provider": "Provider saved.", "deleted": "Provi
 	"roles": "Roles saved, they apply from the next call."}
 
 func (a *Admin) aiPage(w http.ResponseWriter, r *http.Request, sess *session) {
-	a.renderAI(w, r, sess, http.StatusOK, notices[r.URL.Query().Get("saved")], "")
+	endpoints := a.endpointPrices(r)
+	a.showAI(w, r, sess, http.StatusOK, func(v *aiView) {
+		v.Notice = notices[r.URL.Query().Get("saved")]
+		v.Endpoints = endpoints
+	})
 }
 
 func (a *Admin) renderAI(w http.ResponseWriter, r *http.Request, sess *session, status int, notice, problem string) {
@@ -236,7 +242,7 @@ func (a *Admin) showAI(w http.ResponseWriter, r *http.Request, sess *session, st
 		for _, key := range g.Roles {
 			i := slices.IndexFunc(llm.Models, func(m llm.Model) bool { return m.Role == key })
 			info, cost := roleInfo[key], spent[purposeOf(key)]
-			group.Roles = append(group.Roles, roleRow{Key: key, Label: info[0], Hint: info[1], Default: llm.Models[i], Set: roles[key], Cost: cost.Cost, Calls: cost.Calls,
+			group.Roles = append(group.Roles, roleRow{Key: key, Label: info[0], Hint: info[1], Default: llm.Models[i], Set: roles[key], Routing: formOfRouting(roles[key].Routing), Cost: cost.Cost, Calls: cost.Calls,
 				NoEffort: key == llm.RoleTranscription || key == llm.RoleEmbedding || key == llm.RoleCheckInGate})
 		}
 		v.Groups = append(v.Groups, group)
@@ -420,6 +426,7 @@ func (a *Admin) saveRoles(w http.ResponseWriter, r *http.Request, sess *session)
 					for _, role := range roles {
 						if role.Role == g.Roles[i].Key {
 							g.Roles[i].Set = role
+							g.Roles[i].Routing = readRoutingForm(r, role.Role)
 						}
 					}
 				}
@@ -446,12 +453,14 @@ func (a *Admin) roleFromForm(ctx context.Context, r *http.Request, m llm.Model) 
 	if role.Effort != "" && !known(efforts, role.Effort) {
 		return role, "unknown effort."
 	}
+	openRouter := true
 	if role.ProviderID > 0 {
 		p, err := a.AI.Provider(ctx, role.ProviderID)
 		if err != nil || p == nil {
 			return role, "this provider no longer exists."
 		}
-		if m.Role == llm.RoleCheckInGate && p.Kind != dom.ProviderOpenRouter {
+		openRouter = p.Kind == dom.ProviderOpenRouter
+		if m.Role == llm.RoleCheckInGate && !openRouter {
 			return role, "only OpenRouter serves decision models."
 		}
 		if p.Kind == dom.ProviderAnthropic && (m.Role == llm.RoleTranscription || m.Role == llm.RoleEmbedding) {
@@ -464,6 +473,11 @@ func (a *Admin) roleFromForm(ctx context.Context, r *http.Request, m llm.Model) 
 		if p.Kind != dom.ProviderOpenRouter && role.Model == "" {
 			return role, "set a model for the provider " + p.Name + "."
 		}
+	}
+	if openRouter && m.Role != llm.RoleCheckInGate && m.Role != llm.RoleEmbedding && m.Role != llm.RoleTranscription {
+		var problem string
+		role.Routing, problem = readRoutingForm(r, m.Role).preferences()
+		return role, problem
 	}
 	return role, ""
 }

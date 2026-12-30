@@ -108,8 +108,13 @@
     // Roles: a changed one is outlined and can go back to its default
     $$('.role[data-role]').forEach(row => {
         const fields = $$('input, select', row), reset = row.querySelector('[data-reset]');
-        const empty = f => f.value === '' || f.value === '0';
+        const provider = fields[0], routing = row.querySelector('[data-routing]');
+        const empty = f => f.disabled || (f.type === 'checkbox' ? !f.checked : f.value === '' || (f === provider && f.value === '0'));
         const update = () => {
+            if (routing) {
+                routing.hidden = !provider.selectedOptions[0]?.hasAttribute('data-openrouter');
+                $$('input, select', routing).forEach(f => { f.disabled = routing.hidden; });
+            }
             fields.forEach(f => f.classList.toggle('set', !empty(f)));
             const gone = fields.every(empty);
             reset.style.visibility = gone ? 'hidden' : '';
@@ -118,7 +123,11 @@
         row.addEventListener('input', update);
         row.addEventListener('change', update);
         reset.addEventListener('click', () => {
-            fields.forEach(f => { f.value = f.name.startsWith('provider_') ? '0' : ''; });
+            fields.forEach(f => {
+                if (f.type === 'checkbox') f.checked = false;
+                else f.value = f === provider ? '0' : '';
+            });
+            if (routing) routing.open = false;
             fields[0].dispatchEvent(new Event('change', { bubbles: true }));
         });
         update();

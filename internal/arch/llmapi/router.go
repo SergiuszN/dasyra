@@ -60,14 +60,23 @@ func (r *Router) route(ctx context.Context, m llm.Model) (*Client, llm.Model) {
 		m.Effort = role.Effort
 	}
 	if role.ProviderID == 0 {
-		return r.Default, m
+		return withRouting(r.Default, role.Routing), m
 	}
 	p, err := r.Settings.Provider(ctx, role.ProviderID)
 	if err != nil || p == nil {
 		r.Log.Error("AI provider of a role is gone, using defaults", "role", m.Role, "provider_id", role.ProviderID, "error", err)
 		return r.Default, m
 	}
-	return r.client(*p), m
+	return withRouting(r.client(*p), role.Routing), m
+}
+
+func withRouting(c *Client, routing *dom.OpenRouterRouting) *Client {
+	if routing == nil || !c.openRouter() {
+		return c
+	}
+	configured := *c
+	configured.routing = routing
+	return &configured
 }
 
 func (r *Router) client(p dom.AIProvider) *Client {

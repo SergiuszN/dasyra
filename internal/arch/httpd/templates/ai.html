@@ -39,6 +39,63 @@
 </div>
 {{end}}
 
+{{define "routing"}}
+<details class="routing" data-routing{{if .Routing}} open{{end}}>
+    <summary>OpenRouter routing{{if .Set.Routing}} · configured{{end}}</summary>
+    <p class="hint">Use comma-separated provider slugs or exact endpoint tags. Browse <a href="#endpoints">endpoint prices</a> below. These settings apply when the role uses OpenRouter.</p>
+    {{$prefix := printf "routing_%s_" .Key}}
+    <div class="fields">
+        <label class="field">Sort
+            <select name="{{$prefix}}sort">
+                <option value="">Price by default, or provider order if set</option>
+                <option value="auto"{{if eq .Routing.sort "auto"}} selected{{end}}>OpenRouter automatic</option>
+                <option value="price"{{if eq .Routing.sort "price"}} selected{{end}}>Price</option>
+                <option value="latency"{{if eq .Routing.sort "latency"}} selected{{end}}>Latency</option>
+                <option value="throughput"{{if eq .Routing.sort "throughput"}} selected{{end}}>Throughput</option>
+            </select>
+        </label>
+        <label class="field">Provider order
+            <input name="{{$prefix}}order" value="{{.Routing.order}}" maxlength="1024" placeholder="deepinfra/turbo, together">
+        </label>
+        <label class="field">Only these providers
+            <input name="{{$prefix}}only" value="{{.Routing.only}}" maxlength="1024">
+        </label>
+        <label class="field">Ignore these providers
+            <input name="{{$prefix}}ignore" value="{{.Routing.ignore}}" maxlength="1024">
+        </label>
+        <label class="field">Quantizations
+            <input name="{{$prefix}}quantizations" value="{{.Routing.quantizations}}" maxlength="128" placeholder="fp8, bf16">
+        </label>
+        <label class="field">Preferred minimum throughput (tokens/s)
+            <input name="{{$prefix}}min_throughput" value="{{.Routing.min_throughput}}" maxlength="128" placeholder='50 or {"p50":50}'>
+        </label>
+        <label class="field">Preferred maximum latency (seconds)
+            <input name="{{$prefix}}max_latency" value="{{.Routing.max_latency}}" maxlength="128" placeholder='2 or {"p90":2}'>
+        </label>
+        <label class="field">Max input price ($/M tokens)
+            <input name="{{$prefix}}prompt" value="{{.Routing.prompt}}" inputmode="decimal" maxlength="24">
+        </label>
+        <label class="field">Max output price ($/M tokens)
+            <input name="{{$prefix}}completion" value="{{.Routing.completion}}" inputmode="decimal" maxlength="24">
+        </label>
+        <label class="field">Max flat fee ($/request)
+            <input name="{{$prefix}}request" value="{{.Routing.request}}" inputmode="decimal" maxlength="24">
+        </label>
+        <label class="field">Max image price ($/image)
+            <input name="{{$prefix}}image" value="{{.Routing.image}}" inputmode="decimal" maxlength="24">
+        </label>
+    </div>
+    <div class="routing-flags">
+        <label><input type="checkbox" name="{{$prefix}}no_fallbacks" value="1"{{if .Routing.no_fallbacks}} checked{{end}}> Disable provider fallbacks</label>
+        <label><input type="checkbox" name="{{$prefix}}require_parameters" value="1"{{if .Routing.require_parameters}} checked{{end}}> Require support for all request parameters</label>
+        <label><input type="checkbox" name="{{$prefix}}data_collection" value="deny"{{if .Routing.data_collection}} checked{{end}}> Disallow data collection</label>
+        <label><input type="checkbox" name="{{$prefix}}zdr" value="1"{{if .Routing.zdr}} checked{{end}}> Zero data retention only</label>
+        <label><input type="checkbox" name="{{$prefix}}enforce_distillable_text" value="1"{{if .Routing.enforce_distillable_text}} checked{{end}}> Distillable text only</label>
+    </div>
+    <p class="hint">Performance thresholds are preferences. Strict filters and price caps can leave no eligible endpoint. <a href="https://openrouter.ai/docs/guides/routing/provider-selection">OpenRouter routing reference</a></p>
+</details>
+{{end}}
+
 {{define "ai"}}{{template "top" .}}
 <header class="head">
     <div>
@@ -67,8 +124,8 @@
                 <div class="who"><div class="name">{{$r.Label}}</div><div class="hint">{{$r.Hint}}</div></div>
                 <label class="provider-of"><span class="cap">Provider</span>
                     <select name="provider_{{$r.Key}}" aria-label="Provider: {{$r.Label}}">
-                        <option value="0">OpenRouter (.env)</option>
-                        {{range $.Providers}}<option value="{{.ID}}"{{if eq .ID $r.Set.ProviderID}} selected{{end}}>{{.Name}}</option>{{end}}
+                        <option value="0" data-openrouter>OpenRouter (.env)</option>
+                        {{range $.Providers}}<option value="{{.ID}}"{{if eq .Kind "openrouter"}} data-openrouter{{end}}{{if eq .ID $r.Set.ProviderID}} selected{{end}}>{{.Name}}</option>{{end}}
                     </select>
                 </label>
                 <label class="model"><span class="cap">Model</span>
@@ -84,6 +141,7 @@
                 {{end}}
                 <div class="cost">{{if $r.Calls}}{{money $r.Cost}}<span class="hint">{{count $r.Calls "call"}}</span>{{else}}<span class="muted">—</span>{{end}}</div>
                 <button class="btn small quiet" type="button" data-reset title="Back to the default">Reset</button>
+                {{if not $r.NoEffort}}{{template "routing" $r}}{{end}}
             </div>
             {{end}}
         </div>
@@ -95,6 +153,38 @@
         <p>An empty model means the default from the code, shown in grey. A provider other than OpenRouter needs its own model name.</p>
         <p>Effort none on an OpenAI-compatible provider means "don't send reasoning_effort", for models that don't know it. On Anthropic it turns thinking off, which the bigger models refuse: use low there.</p>
     </details>
+</section>
+
+<section class="card" id="endpoints">
+    <div class="top"><h2>OpenRouter endpoint prices</h2></div>
+    {{with .Endpoints}}
+    <form method="get" action="/panel/ai#endpoints" class="inline">
+        <label class="field">Model ID
+            <input name="endpoint_model" value="{{.Model}}" maxlength="128" list="models" placeholder="anthropic/claude-sonnet-4.5" required>
+        </label>
+        <label class="field">Sort by
+            <select name="endpoint_sort">{{range .Sorts}}<option value="{{.Value}}"{{if eq .Value $.Endpoints.Sort}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+        </label>
+        <button class="btn" type="submit">Show endpoints</button>
+    </form>
+    {{if .Error}}<p class="hint" role="status">{{.Error}}</p>
+    {{else if .Rows}}
+    <p class="hint">Published rates in USD per million tokens. A dash means no separate rate is published. Copy a tag into the role’s provider order or filters.</p>
+    <table class="cards">
+        <thead><tr><th>Endpoint tag</th><th>Quantization</th><th>Input</th><th>Output</th><th>Cache read</th><th>Cache write</th></tr></thead>
+        <tbody>
+        {{range .Rows}}<tr>
+            <td><code>{{.Tag}}</code></td>
+            <td data-l="Quantization">{{.Quantization}}</td>
+            <td data-l="Input">{{.Price "prompt"}}</td>
+            <td data-l="Output">{{.Price "completion"}}</td>
+            <td data-l="Cache read">{{.Price "input_cache_read"}}</td>
+            <td data-l="Cache write">{{.Price "input_cache_write"}}</td>
+        </tr>{{end}}
+        </tbody>
+    </table>
+    {{else if .Model}}<p class="hint">No endpoint tags found.</p>{{end}}
+    {{end}}
 </section>
 
 <section class="card" id="providers">

@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -75,7 +76,7 @@ func (r AISettings) DeleteProvider(ctx context.Context, id int64) error {
 }
 
 func (r AISettings) Roles(ctx context.Context) (map[string]dom.AIRole, error) {
-	rows, err := r.DB.QueryContext(ctx, "SELECT role, coalesce(provider_id, 0), model, effort FROM ai_roles")
+	rows, err := r.DB.QueryContext(ctx, "SELECT role, coalesce(provider_id, 0), model, effort, openrouter_routing FROM ai_roles")
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +84,11 @@ func (r AISettings) Roles(ctx context.Context) (map[string]dom.AIRole, error) {
 	out := map[string]dom.AIRole{}
 	for rows.Next() {
 		var role dom.AIRole
-		if err := rows.Scan(&role.Role, &role.ProviderID, &role.Model, &role.Effort); err != nil {
+		var routing string
+		if err := rows.Scan(&role.Role, &role.ProviderID, &role.Model, &role.Effort, &routing); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(routing), &role.Routing); err != nil {
 			return nil, err
 		}
 		out[role.Role] = role
@@ -100,9 +105,14 @@ func (r AISettings) SaveRole(ctx context.Context, role dom.AIRole) error {
 	if role.ProviderID > 0 {
 		provider = role.ProviderID
 	}
-	_, err := r.DB.ExecContext(ctx, `INSERT INTO ai_roles (role, provider_id, model, effort) VALUES (?, ?, ?, ?)
-		ON CONFLICT (role) DO UPDATE SET provider_id = excluded.provider_id, model = excluded.model, effort = excluded.effort`,
-		role.Role, provider, strings.TrimSpace(role.Model), role.Effort)
+	routing, err := json.Marshal(role.Routing)
+	if err != nil {
+		return err
+	}
+	_, err = r.DB.ExecContext(ctx, `INSERT INTO ai_roles (role, provider_id, model, effort, openrouter_routing) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT (role) DO UPDATE SET provider_id = excluded.provider_id, model = excluded.model, effort = excluded.effort,
+			openrouter_routing = excluded.openrouter_routing`,
+		role.Role, provider, strings.TrimSpace(role.Model), role.Effort, string(routing))
 	return err
 }
 

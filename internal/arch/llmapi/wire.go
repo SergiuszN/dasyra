@@ -11,13 +11,13 @@ import (
 // The chat completions format, with OpenRouter's extras.
 
 type request struct {
-	Model           string         `json:"model"`
-	Messages        []message      `json:"messages"`
-	MaxTokens       int            `json:"max_tokens,omitempty"`
-	Tools           []tool         `json:"tools,omitempty"`
-	Provider        map[string]any `json:"provider,omitempty"`
-	Reasoning       map[string]any `json:"reasoning,omitempty"`
-	ReasoningEffort string         `json:"reasoning_effort,omitempty"`
+	Model           string                 `json:"model"`
+	Messages        []message              `json:"messages"`
+	MaxTokens       int                    `json:"max_tokens,omitempty"`
+	Tools           []tool                 `json:"tools,omitempty"`
+	Provider        *dom.OpenRouterRouting `json:"provider,omitempty"`
+	Reasoning       map[string]any         `json:"reasoning,omitempty"`
+	ReasoningEffort string                 `json:"reasoning_effort,omitempty"`
 }
 
 type message struct {
@@ -99,7 +99,7 @@ func encode(r llm.Request, openRouter bool) request {
 	out := request{Model: r.Model.ID, Messages: encodeMessages(r.Model.ID, r.Messages), Tools: tools}
 	if openRouter {
 		out.MaxTokens = 100000
-		out.Provider = map[string]any{"sort": "price"}
+		out.Provider = &dom.OpenRouterRouting{Sort: "price"}
 		out.Reasoning = map[string]any{"effort": r.Model.Effort, "exclude": true}
 		return out
 	}
