@@ -47,7 +47,7 @@ func TestPricesAndEstimatedUsage(t *testing.T) {
 	must(t, log.Record(ctx, dom.Usage{Purpose: "chat", Model: "glm-5.2", PromptTokens: 10, Cost: 0.001, Estimated: true}))
 	must(t, log.Record(ctx, dom.Usage{Purpose: "chat", Model: "llama3", PromptTokens: 10}))
 	must(t, log.Record(ctx, dom.Usage{Purpose: "chat", Model: "anthropic/x", PromptTokens: 10, Cost: 0.002}))
-	totals, err := Report{db}.Totals(ctx, nil, nil)
+	totals, err := Report{db}.Totals(ctx, Filter{})
 	if err != nil || totals.Estimated != 1 || totals.Unpriced != 1 || totals.Calls != 3 {
 		t.Fatalf("totals %+v %v", totals, err)
 	}

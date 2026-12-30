@@ -23,7 +23,7 @@ type Totals struct {
 // Group is the totals of one user, purpose, model or day.
 type Group struct {
 	Name   string // purpose, model, day or user name
-	UserID int64  // ByUser only, 0 for calls without a user
+	UserID int64  // by user only, 0 for calls without a user
 	Totals
 }
 
@@ -36,44 +36,130 @@ func (t *Totals) fields() []any {
 	return []any{&t.Calls, &t.Cost, &t.PromptTokens, &t.CachedTokens, &t.CacheWriteTokens, &t.CompletionTokens, &t.ReasoningTokens, &t.AudioSeconds, &t.LastAt, &t.Estimated, &t.Unpriced}
 }
 
-// Totals of calls since from (nil for all time); user nil means everyone, a pointer to 0 the calls without a user.
-func (r Report) Totals(ctx context.Context, from *time.Time, user *int64) (Totals, error) {
-	where, args := r.where(from, user)
+// Filter narrows the calls down, zero fields don't.
+type Filter struct {
+	From, To       *time.Time // To is exclusive
+	User           *int64     // a pointer to 0 is the calls without a user
+	Purpose, Model string
+}
+
+// Point is the calls of one group in one day ("2006-01-02") or hour ("2006-01-02 15") of server time.
+type Point struct {
+	At, Key       string // Key is the purpose, the model or the user id, "" when not split
+	Cost          float64
+	Calls, Tokens int
+}
+
+// Call is one AI call, its time in LastAt.
+type Call struct {
+	Group
+	Purpose, Model string
+}
+
+func (r Report) Totals(ctx context.Context, f Filter) (Totals, error) {
+	where, args := r.where(f)
 	var t Totals
 	err := r.DB.QueryRowContext(ctx, "SELECT "+totalsColumns+" FROM ai_usage WHERE "+where, args...).Scan(t.fields()...)
 	return t, err
 }
 
-// ByUser is sorted by cost, the most expensive first.
-func (r Report) ByUser(ctx context.Context, from *time.Time) ([]Group, error) {
-	where, args := r.where(from, nil)
-	return r.groups(ctx, `SELECT COALESCE(user_id, 0), COALESCE((SELECT name FROM users WHERE users.id = ai_usage.user_id), ''), `+totalsColumns+`
-		FROM ai_usage WHERE `+where+` GROUP BY user_id ORDER BY 4 DESC`, true, args...)
+const userName = "COALESCE((SELECT name FROM users WHERE users.id = ai_usage.user_id), '')"
+
+// groupColumn is the column to group by, "user", "model" or "purpose"; others don't split.
+func groupColumn(by string) string {
+	switch by {
+	case "user":
+		return "COALESCE(user_id, 0)"
+	case "model", "purpose":
+		return by
+	}
+	return "''"
 }
 
-// Grouped sums by "purpose" or "model", the most expensive first.
-func (r Report) Grouped(ctx context.Context, column string, from *time.Time, user *int64) ([]Group, error) {
-	if column != "model" {
-		column = "purpose"
+// Grouped sums by "user", "purpose" or "model", the most expensive first.
+func (r Report) Grouped(ctx context.Context, by string, f Filter) ([]Group, error) {
+	where, args := r.where(f)
+	id, name := "0", groupColumn(by)
+	if by == "user" {
+		id, name = name, userName
 	}
-	where, args := r.where(from, user)
-	return r.groups(ctx, "SELECT "+column+", "+totalsColumns+" FROM ai_usage WHERE "+where+" GROUP BY "+column+" ORDER BY 3 DESC", false, args...)
+	rows, err := r.DB.QueryContext(ctx, "SELECT "+id+", "+name+", "+totalsColumns+" FROM ai_usage WHERE "+where+
+		" GROUP BY "+groupColumn(by)+" ORDER BY SUM(cost) DESC, COUNT(*) DESC, 1, 2", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var groups []Group
+	for rows.Next() {
+		var g Group
+		if err := rows.Scan(append([]any{&g.UserID, &g.Name}, g.Totals.fields()...)...); err != nil {
+			return nil, err
+		}
+		groups = append(groups, g)
+	}
+	return groups, rows.Err()
 }
 
-// Daily sums per server day, keyed by "2006-01-02"; days without calls are missing.
-func (r Report) Daily(ctx context.Context, from *time.Time, user *int64) (map[string]Totals, error) {
-	where, args := r.where(from, user)
-	groups, err := r.groups(ctx, "SELECT date(created_at) AS day, "+totalsColumns+" FROM ai_usage WHERE "+where+" GROUP BY day ORDER BY day", false, args...)
-	days := make(map[string]Totals, len(groups))
-	for _, g := range groups {
-		days[g.Name] = g.Totals
+// Series sums per day or hour and group; those without calls are missing.
+func (r Report) Series(ctx context.Context, by string, f Filter, hourly bool) ([]Point, error) {
+	where, args := r.where(f)
+	format := "%Y-%m-%d"
+	if hourly {
+		format += " %H"
 	}
-	return days, err
+	rows, err := r.DB.QueryContext(ctx, "SELECT strftime('"+format+"', created_at) AS at, CAST("+groupColumn(by)+" AS TEXT) AS part, SUM(cost), COUNT(*), SUM(prompt_tokens + completion_tokens) FROM ai_usage WHERE "+
+		where+" GROUP BY at, part ORDER BY at", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var points []Point
+	for rows.Next() {
+		var p Point
+		if err := rows.Scan(&p.At, &p.Key, &p.Cost, &p.Calls, &p.Tokens); err != nil {
+			return nil, err
+		}
+		points = append(points, p)
+	}
+	return points, rows.Err()
+}
+
+// Calls lists single calls, the latest or the most expensive first; a negative limit is all of them.
+func (r Report) Calls(ctx context.Context, f Filter, byCost bool, limit, offset int) ([]Call, error) {
+	where, args := r.where(f)
+	order := "created_at DESC, id DESC"
+	if byCost {
+		order = "cost DESC, id DESC"
+	}
+	rows, err := r.DB.QueryContext(ctx, "SELECT COALESCE(user_id, 0), "+userName+", purpose, model, "+totalsColumns+" FROM ai_usage WHERE "+where+
+		" GROUP BY id ORDER BY "+order+" LIMIT ? OFFSET ?", append(args, limit, offset)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var calls []Call
+	for rows.Next() {
+		var c Call
+		if err := rows.Scan(append([]any{&c.UserID, &c.Name, &c.Purpose, &c.Model}, c.Totals.fields()...)...); err != nil {
+			return nil, err
+		}
+		calls = append(calls, c)
+	}
+	return calls, rows.Err()
 }
 
 // RepliesByUser counts Dasyra's stored replies (check-ins and digests too), to show the cost of one reply.
-func (r Report) RepliesByUser(ctx context.Context, from time.Time) (map[int64]int, error) {
-	rows, err := r.DB.QueryContext(ctx, "SELECT user_id, COUNT(*) FROM conversations WHERE role = 'assistant' AND created_at >= ? GROUP BY user_id", r.DB.stamp(from))
+// Only the time of the filter counts; without a start it is the start of the accounting.
+func (r Report) RepliesByUser(ctx context.Context, f Filter) (map[int64]int, error) {
+	from, to := "", "9999-12-31" // a bare number would compare as one
+	if f.From != nil {
+		from = r.DB.stamp(*f.From)
+	}
+	if f.To != nil {
+		to = r.DB.stamp(*f.To)
+	}
+	rows, err := r.DB.QueryContext(ctx, `SELECT user_id, COUNT(*) FROM conversations WHERE role = 'assistant'
+		AND created_at >= MAX(?, COALESCE((SELECT MIN(created_at) FROM ai_usage), '')) AND created_at < ? GROUP BY user_id`, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -90,6 +176,42 @@ func (r Report) RepliesByUser(ctx context.Context, from time.Time) (map[int64]in
 	return replies, rows.Err()
 }
 
+// Activity is how much a user talks to Dasyra and what she keeps for them: counts and times, never contents.
+type Activity struct {
+	WroteAt                        time.Time // their last message, zero when they never wrote
+	Unanswered                     int       // check-ins since then
+	Memories, Notes, Events, Todos int       // todos: open ones
+}
+
+// Activity of every user that has any.
+func (r Report) Activity(ctx context.Context) (map[int64]Activity, error) {
+	rows, err := r.DB.QueryContext(ctx, `SELECT u.id, w.at,
+		(SELECT COUNT(*) FROM conversations c WHERE c.user_id = u.id AND c.check_in = 1 AND c.created_at > COALESCE(w.at, '')),
+		(SELECT COUNT(*) FROM memories WHERE user_id = u.id),
+		(SELECT COUNT(*) FROM notes WHERE user_id = u.id),
+		(SELECT COUNT(*) FROM calendar_events WHERE user_id = u.id),
+		(SELECT COUNT(*) FROM todos WHERE user_id = u.id AND done_at IS NULL)
+		FROM users u LEFT JOIN (SELECT user_id, MAX(created_at) AS at FROM conversations WHERE role = 'user' GROUP BY user_id) w ON w.user_id = u.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	all := map[int64]Activity{}
+	for rows.Next() {
+		var id int64
+		var a Activity
+		var wrote wall
+		if err := rows.Scan(&id, &wrote, &a.Unanswered, &a.Memories, &a.Notes, &a.Events, &a.Todos); err != nil {
+			return nil, err
+		}
+		if wrote.valid {
+			a.WroteAt = wrote.in(r.DB.Server)
+		}
+		all[id] = a
+	}
+	return all, rows.Err()
+}
+
 // FirstAt is when accounting started, zero without calls.
 func (r Report) FirstAt(ctx context.Context) (time.Time, error) {
 	var first wall
@@ -100,38 +222,29 @@ func (r Report) FirstAt(ctx context.Context) (time.Time, error) {
 	return first.in(r.DB.Server), nil
 }
 
-func (r Report) groups(ctx context.Context, query string, withUser bool, args ...any) ([]Group, error) {
-	rows, err := r.DB.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var groups []Group
-	for rows.Next() {
-		var g Group
-		dest := append([]any{&g.Name}, g.Totals.fields()...)
-		if withUser {
-			dest = append([]any{&g.UserID}, dest...)
-		}
-		if err := rows.Scan(dest...); err != nil {
-			return nil, err
-		}
-		groups = append(groups, g)
-	}
-	return groups, rows.Err()
-}
-
-func (r Report) where(from *time.Time, user *int64) (string, []any) {
+func (r Report) where(f Filter) (string, []any) {
 	conditions, args := []string{"1 = 1"}, []any{}
-	if from != nil {
-		conditions, args = append(conditions, "created_at >= ?"), append(args, r.DB.stamp(*from))
+	add := func(condition string, values ...any) {
+		conditions, args = append(conditions, condition), append(args, values...)
+	}
+	if f.From != nil {
+		add("created_at >= ?", r.DB.stamp(*f.From))
+	}
+	if f.To != nil {
+		add("created_at < ?", r.DB.stamp(*f.To))
 	}
 	switch {
-	case user == nil:
-	case *user == 0:
-		conditions = append(conditions, "user_id IS NULL")
+	case f.User == nil:
+	case *f.User == 0:
+		add("user_id IS NULL")
 	default:
-		conditions, args = append(conditions, "user_id = ?"), append(args, *user)
+		add("user_id = ?", *f.User)
+	}
+	if f.Purpose != "" {
+		add("purpose = ?", f.Purpose)
+	}
+	if f.Model != "" {
+		add("model = ?", f.Model)
 	}
 	return strings.Join(conditions, " AND "), args
 }

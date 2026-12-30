@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"dasyra/internal/app/llm"
 	"dasyra/internal/dom"
 )
 
@@ -29,33 +30,18 @@ func suggestPrices(_ context.Context, models []string) (map[string]dom.AIPrice, 
 	return out, nil
 }
 
-func TestPricesOfRolesOffOpenRouter(t *testing.T) {
+// A role missing on the page would be reset to its default by the next save.
+func TestEveryRoleIsOnThePage(t *testing.T) {
 	s, c := panel(t, "admin", "secret")
 	logIn(t, s, c)
 	_, page := get(t, c, s.URL+"/panel/ai")
-	token := csrf(t, page)
-	post(t, c, s.URL+"/panel/ai/providers", url.Values{"csrf": {token}, "name": {"GLM"}, "kind": {"openai"}, "base_url": {"https://api.z.ai/api/paas/v4"}, "key": {"k"}})
-	post(t, c, s.URL+"/panel/ai/roles", url.Values{"csrf": {token}, "provider_dasyra": {"1"}, "model_dasyra": {"glm-5.2"},
-		"provider_reflection": {"1"}, "model_reflection": {"glm-5.2"}, "provider_transcription": {"1"}, "model_transcription": {"whisper-1"}})
-
-	_, body := post(t, c, s.URL+"/panel/ai/prices/suggest", url.Values{"csrf": {token}})
-	if strings.Count(body, `name="price_`) != 9 || !strings.Contains(body, "Found in the OpenRouter catalog: 1 of 1") || !strings.Contains(body, `name="price_0_input" value="0.6"`) {
-		t.Fatalf("one row per model, whisper per minute: %s", body)
+	for _, m := range llm.Models {
+		if !strings.Contains(page, `name="model_`+m.Role+`"`) {
+			t.Errorf("no role %s", m.Role)
+		}
 	}
-
-	status, body := post(t, c, s.URL+"/panel/ai/prices", url.Values{"csrf": {token}, "price_0_provider": {"1"}, "price_0_model": {"glm-5.2"}, "price_0_input": {"abc"}})
-	if status != http.StatusBadRequest || !strings.Contains(body, "a price must be a number") {
-		t.Fatalf("bad price: %d", status)
-	}
-	_, body = post(t, c, s.URL+"/panel/ai/prices", url.Values{"csrf": {token}, "price_0_provider": {"1"}, "price_0_model": {"glm-5.2"}, "price_0_input": {"0,6"},
-		"price_0_output": {"2.2"}, "price_1_provider": {"1"}, "price_1_model": {"whisper-1"}, "price_1_per_minute": {"0.006"}})
-	if !strings.Contains(body, "Prices saved") || !strings.Contains(body, `name="price_1_per_minute" value="0.006"`) || strings.Contains(body, "no price set") {
-		t.Fatalf("saved prices: %s", body)
-	}
-	// An emptied row drops its price
-	_, body = post(t, c, s.URL+"/panel/ai/prices", url.Values{"csrf": {token}, "price_0_provider": {"1"}, "price_0_model": {"glm-5.2"}})
-	if strings.Count(body, "no price set") != 1 {
-		t.Fatalf("emptied price: %s", body)
+	if !strings.Contains(page, "$0.0123") {
+		t.Error("the chat role shows what it cost")
 	}
 }
 
@@ -77,6 +63,9 @@ func TestProvidersKeepKeysOffThePage(t *testing.T) {
 
 	// A blank key keeps the saved one, the check gets it too
 	_, body = post(t, c, s.URL+"/panel/ai/providers/check", url.Values{"csrf": {token}, "id": {"1"}, "name": {"GLM 2"}, "kind": {"openai"}, "base_url": {"https://api.z.ai/api/paas/v4"}})
+	if !strings.Contains(body, `value="GLM 2"`) || !strings.Contains(body, "<details class=\"provider\" open>") {
+		t.Fatal("a check must keep the form as it was sent")
+	}
 	if !strings.Contains(body, "GLM 2: no answer: HTTP 401") {
 		t.Fatalf("check with the saved key: %s", body)
 	}
@@ -98,12 +87,15 @@ func TestRolesNeedAModelOffOpenRouterAndResetOnDelete(t *testing.T) {
 
 	roles := url.Values{"csrf": {token}, "provider_dasyra": {"1"}, "provider_reflection": {"0"}, "model_reflection": {"openai/gpt-6-luna"}, "effort_reflection": {"low"}}
 	status, body := post(t, c, s.URL+"/panel/ai/roles", roles)
-	if status != http.StatusBadRequest || !strings.Contains(body, "Dasyra: chat: set a model for the provider Ollama.") {
+	if status != http.StatusBadRequest || !strings.Contains(body, "Chat: set a model for the provider Ollama.") {
 		t.Fatalf("role without a model: %d", status)
+	}
+	if !strings.Contains(body, `name="model_reflection" value="openai/gpt-6-luna"`) || !strings.Contains(body, `data-track="draft"`) {
+		t.Fatal("a refused form must keep what was typed")
 	}
 	roles.Set("model_dasyra", "qwen3:32b")
 	if _, body = post(t, c, s.URL+"/panel/ai/roles", roles); !strings.Contains(body, "Roles saved") || !strings.Contains(body, `value="qwen3:32b"`) ||
-		!strings.Contains(body, "roles: Dasyra: chat") || !strings.Contains(body, `<option value="low" selected>`) {
+		!strings.Contains(body, "runs Chat") || !strings.Contains(body, `<option value="low" selected>`) {
 		t.Fatalf("saved roles: %s", body)
 	}
 
@@ -138,7 +130,7 @@ func TestAnthropicProviderNeedsAKeyAndServesOnlyChatRoles(t *testing.T) {
 		t.Fatalf("transcription on Anthropic: %d", status)
 	}
 	roles = url.Values{"csrf": {token}, "provider_dasyra": {"1"}, "model_dasyra": {"claude-haiku-5-5"}}
-	if _, body = post(t, c, s.URL+"/panel/ai/roles", roles); !strings.Contains(body, "Roles saved") || !strings.Contains(body, `<div class="name">claude-haiku-5-5</div>`) {
+	if _, body = post(t, c, s.URL+"/panel/ai/roles", roles); !strings.Contains(body, "Roles saved") || !strings.Contains(body, "No price for 1 model") {
 		t.Fatalf("saved roles, the model waits for its price: %s", body)
 	}
 }

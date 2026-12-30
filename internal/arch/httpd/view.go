@@ -6,85 +6,18 @@ import (
 	"math"
 	"strings"
 	"time"
-
-	"dasyra/internal/arch/sqlite"
-	"dasyra/internal/dom"
 )
 
+// page is what the layout of every page needs.
+type page struct {
+	Title, Nav, CSRF string // Nav is the open section
+	Notice, Error    string
+}
+
 type loginView struct {
-	CSRF       string
+	CSRF, Next string // Next is the page to open after the login
 	Configured bool
 	Error      string
-}
-
-type panelView struct {
-	Title, Path, Period, CSRF string
-	Crumbs                    string // back link on the user page
-	Totals                    sqlite.Totals
-	Replies                   int
-	ShowReplies               bool // hidden for calls without a user
-	Chart                     chart
-	Users                     []userRow
-	Purposes, Models          breakdown
-	TrackedSince              string
-	User                      *dom.User
-	Cookbook                  cookbookForm // on the user page
-	Notice, Error             string
-}
-
-func (v panelView) Periods() any { return periods }
-
-type userRow struct {
-	sqlite.Group
-	Label   string
-	Replies int
-	Total   float64 // all users' cost, for the share
-	Bar     int     // px, relative to the most expensive user
-}
-
-func userRows(groups []sqlite.Group, replies map[int64]int) []userRow {
-	var total, top float64
-	for _, g := range groups {
-		total, top = total+g.Cost, math.Max(top, g.Cost)
-	}
-	rows := make([]userRow, len(groups))
-	for i, g := range groups {
-		rows[i] = userRow{Group: g, Label: "No user", Replies: replies[g.UserID], Total: total}
-		if g.UserID > 0 {
-			rows[i].Label = nameOr(g.Name)
-		}
-		if top > 0 {
-			rows[i].Bar = int(math.Round(g.Cost / top * 60))
-		}
-	}
-	return rows
-}
-
-func sumReplies(replies map[int64]int) int {
-	n := 0
-	for _, r := range replies {
-		n += r
-	}
-	return n
-}
-
-type breakdown struct {
-	Heading string
-	Rows    []labeled
-	Total   float64
-}
-
-type labeled struct {
-	sqlite.Group
-	Label string
-}
-
-func breakdownOf(heading string, groups []sqlite.Group, label func(string) string) breakdown {
-	b := breakdown{Heading: heading}
-	for _, g := range groups {
-		b.Rows, b.Total = append(b.Rows, labeled{g, label(g.Name)}), b.Total+g.Cost
-	}
-	return b
 }
 
 var purposes = map[string]string{
@@ -96,6 +29,7 @@ var purposes = map[string]string{
 	"web_search":     "Web search: answer synthesis",
 	"text_reader":    "Reading pages and files",
 	"transcription":  "Voice transcription",
+	"other":          "Other",
 	"embedding":      "Embeddings for search by meaning",
 	"expert":         "Expert answers",
 	"browser":        "Browser tasks",
@@ -118,40 +52,24 @@ func modelLabel(m string) string {
 	return name
 }
 
-type day struct {
-	date time.Time
-	cost float64
-}
-
-type chart struct {
-	Cols        []col
-	First, Last string
-	Max         float64
-	ShowMax     bool
-}
-
-type col struct {
-	Day    string
-	Cost   float64
-	Height string // percent of the most expensive day
-}
-
-func chartOf(days []day) chart {
-	var c chart
-	for _, d := range days {
-		c.Max = math.Max(c.Max, d.cost)
+// ago says how long ago t was, in days once it is not today.
+func ago(t time.Time) string {
+	if t.IsZero() {
+		return "never"
 	}
-	for _, d := range days {
-		height := 0.5
-		if c.Max > 0 {
-			height = math.Max(0.5, d.cost/c.Max*100)
-		}
-		c.Cols = append(c.Cols, col{d.date.Format("2 Jan"), d.cost, fmt.Sprintf("%.2f", height)})
+	since := time.Since(t)
+	days := int(math.Round(midnight(time.Now()).Sub(midnight(t)).Hours() / 24))
+	switch {
+	case since < time.Minute:
+		return "just now"
+	case since < time.Hour:
+		return fmt.Sprintf("%d min ago", int(since.Minutes()))
+	case days == 0:
+		return fmt.Sprintf("%d h ago", int(since.Hours()))
+	case days == 1:
+		return "yesterday"
 	}
-	if len(c.Cols) > 0 {
-		c.First, c.Last, c.ShowMax = c.Cols[0].Day, c.Cols[len(c.Cols)-1].Day, len(c.Cols) > 2
-	}
-	return c
+	return fmt.Sprintf("%d days ago", days)
 }
 
 func nameOr(name string) string {
@@ -161,15 +79,37 @@ func nameOr(name string) string {
 	return name
 }
 
+// accessForm is the button turning a user off or on; Back is the page to return to, list or user.
+type accessForm struct {
+	ID               int64
+	Name, CSRF, Back string
+	Off              bool
+}
+
+// priceFields are the inputs of the n-th price of a form; Both shows the fields of either unit, to choose from.
+type priceFields struct {
+	N    int
+	Row  priceRow
+	Both bool
+}
+
 var funcs = template.FuncMap{
-	"money":   money,
-	"tokens":  tokens,
-	"percent": percent,
-	"num":     func(n int) string { return fixed(float64(n), 0) },
-	"minutes": minutes,
-	"per":     func(cost float64, n int) string { return money(cost / float64(n)) },
-	"stamp":   stamp,
-	"float":   func(n int) float64 { return float64(n) },
+	"money":     money,
+	"tokens":    tokens,
+	"percent":   percent,
+	"num":       func(n int) string { return fixed(float64(n), 0) },
+	"minutes":   minutes,
+	"count":     count,
+	"priceForm": func(n int, row priceRow, both bool) priceFields { return priceFields{n, row, both} },
+	"per":       func(cost float64, n int) string { return money(cost / float64(n)) },
+	"stamp":     stamp,
+	"ago":       ago,
+	"access": func(p personRow, csrf, back string) accessForm {
+		return accessForm{p.ID, p.Label, csrf, back, p.Disabled()}
+	},
+	"date":  func(t time.Time) string { return t.Format("2 Jan 2006") },
+	"asset": func(name string) string { return "/panel/static/" + name + "?v=" + assetsVersion },
+	"float": func(n int) float64 { return float64(n) },
 }
 
 // money keeps fractions of a cent visible: transcription and page reading must not look free.

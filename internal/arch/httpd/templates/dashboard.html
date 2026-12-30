@@ -1,42 +1,90 @@
-{{define "dashboard"}}{{template "head" .Title}}
-{{template "header" .}}
-{{template "tiles" .}}
-{{template "chart" .Chart}}
-<section class="card">
-    <h2>By user</h2>
-    {{if not .Users}}
-        <div class="muted">No data yet.</div>
-    {{else}}
-        <div class="scroll">
-            <table>
-                <thead>
-                <tr><th>User</th><th>Spend</th><th>Replies</th><th>Per reply</th><th>Input</th><th>Cached</th><th>Output</th><th>Last call</th></tr>
-                </thead>
-                <tbody>
-                {{range .Users}}
-                    <tr>
-                        <td><a href="/panel/users/{{.UserID}}?period={{$.Period}}">{{.Label}}</a></td>
-                        <td>
-                            {{money .Cost}} <span class="muted">{{percent .Cost .Total}}</span>
-                            <span class="share" style="width: {{.Bar}}px"></span>
-                        </td>
-                        <td>{{if gt .UserID 0}}{{.Replies}}{{end}}</td>
-                        <td>{{if gt .Replies 0}}{{per .Cost .Replies}}{{end}}</td>
-                        <td>{{tokens .PromptTokens}}</td>
-                        <td>{{percent (float .CachedTokens) (float .PromptTokens)}}</td>
-                        <td>{{tokens .CompletionTokens}}</td>
-                        <td class="muted">{{stamp .LastAt}}</td>
-                    </tr>
-                {{end}}
-                </tbody>
-            </table>
+{{define "dashboard"}}{{template "top" .}}{{$q := .Query}}
+<header class="head">
+    <div>
+        <h1>{{.Title}}</h1>
+        <p class="hint">{{if .NextCheckIn}}Next <a href="/panel/check-ins">check-in</a> {{.NextCheckIn}}{{else}}<a href="/panel/check-ins">Check-ins</a> are turned off{{end}}</p>
+    </div>
+    {{template "periods" .}}
+</header>
+<form class="filter narrow" method="get" action="/panel" data-auto>
+    {{if $q.Period}}<input type="hidden" name="period" value="{{$q.Period}}">{{end}}
+    <input type="hidden" name="metric" value="{{$q.Metric}}">
+    <input type="hidden" name="by" value="{{$q.By}}">
+    <input type="hidden" name="sort" value="{{$q.Sort}}">
+    <select name="user" aria-label="Person"{{if $q.User}} class="set"{{end}}>
+        <option value="">All people</option>
+        {{range .People}}<option value="{{.Value}}"{{if eq .Value $q.User}} selected{{end}}>{{.Label}}</option>{{end}}
+    </select>
+    <select name="purpose" aria-label="Purpose"{{if $q.Purpose}} class="set"{{end}}>
+        <option value="">All purposes</option>
+        {{range .Purposes}}<option value="{{.Value}}"{{if eq .Value $q.Purpose}} selected{{end}}>{{.Label}}</option>{{end}}
+    </select>
+    <select name="model" aria-label="Model"{{if $q.Model}} class="set"{{end}}>
+        <option value="">All models</option>
+        {{range .Models}}<option value="{{.Value}}"{{if eq .Value $q.Model}} selected{{end}}>{{.Label}}</option>{{end}}
+    </select>
+    <span class="dates">
+        <input type="date" name="from" value="{{$q.From}}" aria-label="From"{{if $q.From}} class="set"{{end}}>
+        <span class="muted">–</span>
+        <input type="date" name="to" value="{{$q.To}}" aria-label="To"{{if $q.To}} class="set"{{end}}>
+    </span>
+    <button class="btn" type="submit" data-nojs>Show</button>
+    {{if $q.Filtered}}<a class="btn quiet" href="{{$q.Clear}}">Clear</a>{{end}}
+    {{if and $q.User (ne $q.User "0")}}<a class="btn quiet" href="/panel/users/{{$q.User}}">Open profile</a>{{end}}
+</form>
+{{if gt .Totals.Unpriced 0}}
+<div class="todo">
+    <span>No price for {{count .Totals.Unpriced "call"}} here, the real spend is higher than shown</span>
+    <a class="btn small" href="/panel/prices">Set prices</a>
+</div>
+{{end}}
+{{template "stats" .}}
+{{template "chart" .}}
+{{template "breakdowns" .}}
+<section class="card" id="calls">
+    <div class="top">
+        <h2>Calls</h2>
+        <div class="switches">
+            {{if .Calls}}<a class="btn small" href="{{$q.CSV}}" download>Download CSV</a>{{end}}
+            <nav class="seg" aria-label="Order">
+                <a href="{{$q.With "sort" ""}}#calls"{{if not $q.Sort}} class="on" aria-current="true"{{end}}>Latest</a>
+                <a href="{{$q.With "sort" "cost"}}#calls"{{if $q.Sort}} class="on" aria-current="true"{{end}}>Most expensive</a>
+            </nav>
         </div>
+    </div>
+    {{if not .Calls}}
+        <p class="muted">No calls</p>
+    {{else}}
+    <div class="scroll">
+        <table class="cards calls">
+            <thead><tr><th>When</th><th class="l">Person</th><th class="l">Purpose</th><th class="l">Model</th><th>Input</th><th>Cached</th><th>Output</th><th>Cost</th></tr></thead>
+            <tbody>
+            {{range .Calls}}
+                <tr>
+                    <td class="muted">{{stamp .LastAt}}</td>
+                    <td data-l="Person" class="l">{{.Person}}</td>
+                    <td data-l="Purpose" class="l wrap">{{.PurposeLabel}}</td>
+                    <td data-l="Model" class="l wrap">{{.ModelLabel}}</td>
+                    <td data-l="Input" class="extra">{{if gt .AudioSeconds 0.0}}{{minutes .AudioSeconds}}{{else}}{{tokens .PromptTokens}}{{end}}</td>
+                    <td data-l="Cached" class="extra">{{percent (float .CachedTokens) (float .PromptTokens)}}</td>
+                    <td data-l="Output" class="extra">{{tokens .CompletionTokens}}</td>
+                    <td data-l="Cost">{{if gt .Unpriced 0}}<span class="muted">no price</span>{{else}}{{if gt .Estimated 0}}≈{{end}}{{money .Cost}}{{end}}</td>
+                </tr>
+            {{end}}
+            </tbody>
+        </table>
+    </div>
+    <div class="pager num">
+        <span class="muted">{{num .From}}–{{num .To}} of {{num .Totals.Calls}}</span>
+        <span class="end">
+            {{if .Prev}}<a class="btn small" href="{{.Prev}}#calls">Previous</a>{{end}}
+            {{if .Next}}<a class="btn small" href="{{.Next}}#calls">Next</a>{{end}}
+        </span>
+    </div>
     {{end}}
 </section>
-{{template "breakdowns" .}}
-<p class="note">
-    Cost comes from OpenRouter's response (usage.cost); for other providers it is counted from the prices on the Models page (≈), without a price it is $0. Times are server time.
-    {{with .TrackedSince}}Tracked since {{.}}.{{end}}
-    "Per reply" includes everything behind the replies: check-ins, digests, search, reflection.
-</p>
-{{template "foot"}}{{end}}
+<details class="how">
+    <summary>How the spend is counted</summary>
+    <p>OpenRouter reports the cost of every call itself. For other providers it is counted from the prices on the <a href="/panel/prices">Prices page</a> and marked with ≈, without a price it is $0. The cost of a reply includes everything around it: check-ins, digests, search, reflection. A period still going on is compared with the one before up to the same moment. Times are server time.{{with .TrackedSince}} Tracked since {{.}}.{{end}}</p>
+</details>
+{{template "end"}}{{end}}

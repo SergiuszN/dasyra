@@ -6,6 +6,10 @@ import (
 	"time"
 )
 
+// MaxUnansweredCheckIns in a row and they stop until the user writes again: testers got a check-in five times
+// a day for days, each apologizing for the previous ones. Reminders still go out.
+const MaxUnansweredCheckIns = 2
+
 // CheckInPlan is when Dasyra writes first, set in the admin panel. Without a saved plan DefaultCheckInPlan applies.
 type CheckInPlan struct {
 	Hours []int // server-time hours, ascending; none turns check-ins off

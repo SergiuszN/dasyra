@@ -24,7 +24,9 @@ func cookbookFormOf(c *dom.Cookbook) cookbookForm {
 	return cookbookForm{Connected: true, URL: c.URL, PublicURL: c.PublicURL, Masked: c.MaskedToken()}
 }
 
-var cookbookNotices = map[string]string{"cookbook": "Cookbook saved, Dasyra uses it from the next reply.",
+// userNotices are shown on the user page after a redirect, by the saved query value.
+var userNotices = map[string]string{"off": usersNotices["off"], "on": usersNotices["on"],
+	"cookbook":         "Cookbook saved, Dasyra uses it from the next reply.",
 	"cookbook-deleted": "Cookbook disconnected, Dasyra no longer sees it."}
 
 func (a *Admin) saveCookbook(w http.ResponseWriter, r *http.Request, sess *session) {
@@ -58,7 +60,7 @@ func (a *Admin) checkCookbook(w http.ResponseWriter, r *http.Request, sess *sess
 func (a *Admin) deleteCookbook(w http.ResponseWriter, r *http.Request, sess *session) {
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if !sess.validCSRF(r.PostFormValue("csrf")) {
-		a.showUser(w, r, sess, http.StatusForbidden, func(v *panelView) { v.Error = "The form has expired, please try again." })
+		a.showUser(w, r, sess, http.StatusForbidden, func(v *userView) { v.Error = "The form has expired, please try again." })
 		return
 	}
 	if err := a.Cookbooks.DeleteCookbook(r.Context(), id); err != nil {
@@ -70,7 +72,7 @@ func (a *Admin) deleteCookbook(w http.ResponseWriter, r *http.Request, sess *ses
 
 // showCookbookDraft shows the user page with the form as it was sent, so a failed save loses nothing.
 func (a *Admin) showCookbookDraft(w http.ResponseWriter, r *http.Request, sess *session, status int, notice, problem string, c dom.Cookbook) {
-	a.showUser(w, r, sess, status, func(v *panelView) {
+	a.showUser(w, r, sess, status, func(v *userView) {
 		v.Notice, v.Error = notice, problem
 		v.Cookbook.URL, v.Cookbook.PublicURL = c.URL, c.PublicURL
 	})

@@ -83,7 +83,7 @@ func logIn(t *testing.T, s *httptest.Server, c *http.Client) string {
 	t.Helper()
 	_, page := get(t, c, s.URL+"/login")
 	status, body := post(t, c, s.URL+"/login", url.Values{"login": {"admin"}, "password": {"secret"}, "csrf": {csrf(t, page)}})
-	if status != http.StatusOK || !strings.Contains(body, "AI spend") {
+	if status != http.StatusOK || !strings.Contains(body, "<h1>Overview</h1>") {
 		t.Fatalf("login: %d %s", status, body)
 	}
 	return body
@@ -116,7 +116,7 @@ func TestDashboardAfterLogin(t *testing.T) {
 			t.Errorf("dashboard has no %q", want)
 		}
 	}
-	if status, body := get(t, c, s.URL+"/panel/users/1?period=7"); status != http.StatusOK || !strings.Contains(body, "time zone Europe/Warsaw") {
+	if status, body := get(t, c, s.URL+"/panel/users/1?period=7"); status != http.StatusOK || !strings.Contains(body, "<dd>Europe/Warsaw</dd>") {
 		t.Fatalf("user page: %d", status)
 	}
 	if status, body := get(t, c, s.URL+"/panel/users/0"); status != http.StatusOK || !strings.Contains(body, "No user") {
@@ -128,11 +128,11 @@ func TestLogoutNeedsCSRF(t *testing.T) {
 	s, c := panel(t, "admin", "secret")
 	body := logIn(t, s, c)
 	post(t, c, s.URL+"/logout", url.Values{"csrf": {"forged"}})
-	if _, page := get(t, c, s.URL+"/panel"); !strings.Contains(page, "AI spend") {
+	if _, page := get(t, c, s.URL+"/panel"); !strings.Contains(page, "<h1>Overview</h1>") {
 		t.Fatal("a forged logout must not log out")
 	}
 	post(t, c, s.URL+"/logout", url.Values{"csrf": {csrf(t, body)}})
-	if _, page := get(t, c, s.URL+"/panel"); strings.Contains(page, "AI spend") {
+	if _, page := get(t, c, s.URL+"/panel"); strings.Contains(page, "<h1>Overview</h1>") {
 		t.Fatal("logout with the token must log out")
 	}
 }
@@ -155,5 +155,32 @@ func TestFormatting(t *testing.T) {
 		if got != want {
 			t.Errorf("got %q, want %q", got, want)
 		}
+	}
+}
+
+func TestLoginLeadsBackToTheAskedPageOnly(t *testing.T) {
+	s, c := panel(t, "admin", "secret")
+	_, page := get(t, c, s.URL+"/panel/users/1?period=7")
+	if !strings.Contains(page, `name="next" value="/panel/users/1?period=7"`) {
+		t.Fatalf("the login page forgot where to go: %s", page)
+	}
+	_, page = post(t, c, s.URL+"/login", url.Values{"login": {"admin"}, "password": {"secret"}, "csrf": {csrf(t, page)}, "next": {"/panel/check-ins"}})
+	if !strings.Contains(page, "<h1>Check-ins</h1>") {
+		t.Fatal("login must lead to the asked page")
+	}
+	for _, next := range []string{"", "https://evil.example/panel/ai", "//evil.example/panel/ai", "/panel/../../x", "/other", "/panel/\\evil", "javascript:alert(1)"} {
+		if got := panelPath(next); got != "/panel" && !strings.HasPrefix(got, "/panel/") {
+			t.Errorf("%q leads to %q", next, got)
+		}
+	}
+}
+
+func TestStaticFilesAreOpenAndOnlyThose(t *testing.T) {
+	s, c := panel(t, "admin", "secret")
+	if status, body := get(t, c, s.URL+"/panel/static/panel.css"); status != http.StatusOK || !strings.Contains(body, ":root") {
+		t.Fatalf("styles: %d", status)
+	}
+	if status, _ := get(t, c, s.URL+"/panel/static/admin.go"); status != http.StatusNotFound {
+		t.Fatalf("unknown file: %d", status)
 	}
 }

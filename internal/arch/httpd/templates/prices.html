@@ -1,0 +1,173 @@
+{{define "price-fields"}}{{$n := .N}}{{with .Row}}
+{{if or .Audio $.Both}}
+<label class="field" data-unit="minute">Per minute, $
+    <input name="price_{{$n}}_per_minute" value="{{.PerMinute}}" inputmode="decimal" autocomplete="off" placeholder="0.006">
+</label>
+{{end}}
+{{if or (not .Audio) $.Both}}
+<label class="field" data-unit="tokens">Input, $
+    <input name="price_{{$n}}_input" value="{{.Input}}" inputmode="decimal" autocomplete="off">
+</label>
+<label class="field" data-unit="tokens">Output, $
+    <input name="price_{{$n}}_output" value="{{.Output}}" inputmode="decimal" autocomplete="off">
+</label>
+<label class="field" data-unit="tokens">Cache read, $
+    <input name="price_{{$n}}_cache_read" value="{{.CacheRead}}" inputmode="decimal" autocomplete="off" placeholder="as input">
+</label>
+<label class="field" data-unit="tokens">Cache write, $
+    <input name="price_{{$n}}_cache_write" value="{{.CacheWrite}}" inputmode="decimal" autocomplete="off" placeholder="as input">
+</label>
+{{end}}
+{{end}}{{end}}
+
+{{define "price-key"}}
+<input type="hidden" name="price_{{.N}}_provider" value="{{.Row.ProviderID}}">
+<input type="hidden" name="price_{{.N}}_model" value="{{.Row.Model}}">
+<input type="hidden" name="price_{{.N}}_unit" value="{{if .Row.Audio}}minute{{else}}tokens{{end}}">
+{{end}}
+
+{{define "prices"}}{{template "top" .}}{{$back := .Filter.Query}}
+<header class="head">
+    <div>
+        <h1>{{.Title}}</h1>
+        <p class="hint">US dollars per million tokens. Only for providers that don't report the cost, OpenRouter does it itself</p>
+    </div>
+</header>
+{{template "flash" .}}
+
+{{if not .Providers}}
+<section class="card">
+    <p>Nothing to set: everything runs through OpenRouter. Prices are needed once you <a href="/panel/ai#providers">add another provider</a>.</p>
+</section>
+{{end}}
+
+{{if .Missing}}
+<section class="card" id="missing">
+    <div class="top">
+        <div><h2>Waiting for a price</h2><p class="hint">Roles run on these models, until then their calls count as $0</p></div>
+        <button class="btn small" type="submit" form="missing-form" formaction="/panel/prices/suggest">Fill in from OpenRouter</button>
+    </div>
+    <form id="missing-form" method="post" action="/panel/prices" data-track="{{if .Draft}}draft{{end}}" data-home="/panel/prices?{{$back}}">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <input type="hidden" name="back" value="{{$back}}">
+        {{range $i, $p := .Missing}}
+            <div class="role price">
+                <div class="who">
+                    <div class="name">{{$p.Model}}</div>
+                    <div class="hint">{{$p.Provider}} · {{range $j, $u := $p.Uses}}{{if $j}}, {{end}}{{$u}}{{end}}</div>
+                    {{template "price-key" (priceForm $i $p false)}}
+                </div>
+                {{template "price-fields" (priceForm $i $p false)}}
+            </div>
+        {{end}}
+        {{template "savebar" "Save prices"}}
+    </form>
+</section>
+{{end}}
+
+{{if or .Providers .Total}}
+<section class="card" id="list">
+    <div class="top"><h2>Saved prices</h2><span class="muted num">{{.Total}}</span></div>
+
+    {{if .Providers}}
+    <details class="adding first"{{if .Add.Open}} open{{end}}>
+        <summary class="btn">Add a price</summary>
+        <form class="one-price" method="post" action="/panel/prices/add" data-key="add">
+            <input type="hidden" name="csrf" value="{{.CSRF}}">
+            <input type="hidden" name="back" value="{{$back}}">
+            <datalist id="models">{{range .Known}}<option value="{{.}}">{{end}}</datalist>
+            <div class="fields">
+                <label class="field">Provider
+                    <select name="price_0_provider">{{range .Providers}}<option value="{{.ID}}"{{if eq .ID $.Add.ProviderID}} selected{{end}}>{{.Name}}</option>{{end}}</select>
+                </label>
+                <label class="field">Model, as the provider calls it
+                    <input name="price_0_model" value="{{.Add.Model}}" maxlength="128" required list="models" autocomplete="off" autocapitalize="none" spellcheck="false">
+                </label>
+                <label class="field">Priced by
+                    <select name="price_0_unit"><option value="tokens">Tokens, per million</option><option value="minute"{{if .Add.Audio}} selected{{end}}>Minutes of audio</option></select>
+                </label>
+            </div>
+            <div class="fields four">{{template "price-fields" (priceForm 0 .Add true)}}</div>
+            <div class="result">{{template "flash" .Add}}</div>
+            <div class="actions">
+                <button class="btn primary" type="submit">Add</button>
+                <button class="btn" type="submit" formaction="/panel/prices/lookup" data-check data-unit="tokens">Look up on OpenRouter</button>
+                <button class="btn quiet" type="button" data-close>Cancel</button>
+            </div>
+        </form>
+    </details>
+    {{end}}
+
+    {{if .Total}}
+    <form class="filter" method="get" action="/panel/prices#list" data-auto>
+        <input type="search" name="q" value="{{.Filter.Search}}" placeholder="Search by model" aria-label="Search by model">
+        <select name="provider" aria-label="Provider">
+            <option value="">All providers</option>
+            {{range .Providers}}<option value="{{.ID}}"{{if eq .ID $.Filter.Provider}} selected{{end}}>{{.Name}}</option>{{end}}
+        </select>
+        <select name="use" aria-label="Use">
+            <option value="">Used or not</option>
+            <option value="used"{{if eq .Filter.Use "used"}} selected{{end}}>Used by a role</option>
+            <option value="unused"{{if eq .Filter.Use "unused"}} selected{{end}}>Not used</option>
+        </select>
+        <button class="btn" type="submit">Search</button>
+        {{if .Filter.On}}<a class="btn quiet" href="/panel/prices#list">Clear</a>{{end}}
+    </form>
+
+    {{if not .Rows}}
+        <p class="muted">No price matches</p>
+    {{else}}
+    <form id="bulk" method="post" action="/panel/prices/delete">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <input type="hidden" name="back" value="{{$back}}">
+    </form>
+    <div class="prices num">
+        <div class="price-row titles">
+            <input type="checkbox" data-all aria-label="Select all on this page">
+            <div class="cells"><span>Model</span><span>Input</span><span>Output</span><span>Cache read</span><span>Cache write</span><span></span></div>
+        </div>
+        {{range .Rows}}
+        <div class="price-row">
+            <input type="checkbox" form="bulk" name="price" value="{{.Key}}" aria-label="Select {{.Model}}">
+            <details{{if .Open}} open{{end}}>
+                <summary class="cells">
+                    <span><span class="name">{{.Model}}</span><span class="hint">{{.Provider}} · {{if .Uses}}{{range $i, $u := .Uses}}{{if $i}}, {{end}}{{$u}}{{end}}{{else}}not used{{end}}</span></span>
+                    {{if .Audio}}<span class="wide">${{.PerMinute}} per minute</span>
+                    {{else}}<span data-l="Input">${{.Input}}</span><span data-l="Output">${{.Output}}</span><span data-l="Cache read">${{.CacheRead}}</span><span data-l="Cache write">${{.CacheWrite}}</span>{{end}}
+                    <span class="more muted">Edit</span>
+                </summary>
+                <form class="one-price" method="post" action="/panel/prices/edit" data-key="{{.Key}}">
+                    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                    <input type="hidden" name="back" value="{{$back}}">
+                    <input type="hidden" name="form" value="edit">
+                    {{template "price-key" (priceForm 0 . false)}}
+                    <div class="fields four">{{template "price-fields" (priceForm 0 . false)}}</div>
+                    <div class="result">{{template "flash" .}}</div>
+                    <div class="actions">
+                        <button class="btn primary" type="submit">Save</button>
+                        {{if not .Audio}}<button class="btn" type="submit" formaction="/panel/prices/lookup" data-check>Look up on OpenRouter</button>{{end}}
+                        <button class="btn quiet danger end" type="submit" formaction="/panel/prices/delete" formnovalidate name="price" value="{{.Key}}"
+                                data-confirm="Delete the price of {{.Model}}?" data-detail="{{if .Uses}}A role runs on this model: its next calls will count as $0.{{else}}No role runs on this model.{{end}}">Delete</button>
+                    </div>
+                </form>
+            </details>
+        </div>
+        {{end}}
+    </div>
+    <div class="pager num">
+        <button class="btn small danger" type="submit" form="bulk" data-bulk data-confirm="Delete the selected prices?" data-detail="Models a role runs on will count as $0 from the next call.">Delete selected</button>
+        <span class="muted">{{.From}}–{{.To}} of {{.Found}}</span>
+        {{if .Pages}}<nav class="seg" aria-label="Pages">{{range .Pages}}<a href="/panel/prices?{{.Query}}#list"{{if .On}} class="on" aria-current="page"{{end}}>{{.Number}}</a>{{end}}</nav>{{end}}
+    </div>
+    {{end}}
+    {{else}}
+    <p class="muted" style="margin-top:16px">No prices saved yet</p>
+    {{end}}
+</section>
+{{end}}
+
+<details class="how">
+    <summary>How prices are used</summary>
+    <p>A cost counted from them is marked with ≈. Cached tokens and cache writes are part of the input and have their own prices, an empty one is the same as the input. Reasoning uses the output price. 0 is a real zero, for your own Ollama say. Past calls are not recounted.</p>
+</details>
+{{template "end"}}{{end}}

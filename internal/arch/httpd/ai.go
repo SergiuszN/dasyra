@@ -4,24 +4,33 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
 	"dasyra/internal/app/llm"
+	"dasyra/internal/arch/sqlite"
 	"dasyra/internal/dom"
 )
 
-// The models page: providers with their keys, which provider and model each role runs on, and the prices of
-// models whose provider reports no cost.
+// The models page: providers with their keys, which provider and model each role runs on.
 
 type aiView struct {
-	Title, CSRF   string
-	Providers     []providerRow
-	Roles         []roleRow
-	Notice, Error string
-	Draft         providerForm // the add form, keeps what was typed when it failed
-	Efforts       []option
-	Prices        []priceRow
+	page
+	Providers []providerRow
+	Groups    []roleGroup
+	Draft     providerForm // the add form, keeps what was typed when it failed
+	Adding    bool         // the add form is open
+	Efforts   []option
+	Unpriced  int      // models counted as $0
+	Known     []string // model ids offered while typing
+	// The form shows values that are not saved yet
+	RolesDraft bool
+}
+
+type roleGroup struct {
+	Heading string
+	Roles   []roleRow
 }
 
 type providerRow struct {
@@ -29,6 +38,7 @@ type providerRow struct {
 	Masked, KindLabel string
 	Uses              []string // labels of the roles running on it
 	Form              providerForm
+	Open              bool // its form is open: it was just checked or failed to save
 }
 
 // providerForm fills the provider fields, the key is never put back into the page.
@@ -50,8 +60,12 @@ type roleRow struct {
 	Key, Label, Hint string
 	Default          llm.Model
 	Set              dom.AIRole
-	NoEffort         bool // transcription and embeddings have none
+	NoEffort         bool    // transcription and embeddings have none
+	Cost             float64 // of the last 30 days
+	Calls            int
 }
+
+func (r roleRow) Changed() bool { return !r.Set.Default() }
 
 type option struct{ Value, Label string }
 
@@ -60,23 +74,43 @@ var kinds = []option{{dom.ProviderOpenRouter, "OpenRouter"}, {dom.ProviderOpenAI
 var efforts = []option{{"none", "none"}, {"low", "low"}, {"medium", "medium"}, {"high", "high"}, {"xhigh", "xhigh"}}
 
 var roleInfo = map[string][2]string{
-	llm.RoleDasyra:        {"Dasyra: chat", "replies to the user"},
-	llm.RoleCheckIn:       {"Dasyra: check-ins", "writing first at the check-in hours"},
-	llm.RoleReminder:      {"Dasyra: reminders", "due events, digests, regular tasks"},
+	llm.RoleDasyra:        {"Chat", "replies to the user"},
+	llm.RoleCheckIn:       {"Check-ins", "writing first at the check-in hours"},
+	llm.RoleReminder:      {"Reminders", "due events, digests, regular tasks"},
 	llm.RoleReflection:    {"Reflection", "nightly memory upkeep"},
-	llm.RoleWebSearch:     {"Web search", "answer synthesis in web_search answer/research"},
-	llm.RoleTextReader:    {"Text reader", "pages and documents for web_fetch and read_document"},
-	llm.RoleTranscription: {"Voice transcription", "the /audio/transcriptions endpoint"},
-	llm.RoleEmbedding:     {"Embeddings", "search by meaning, the /embeddings endpoint"},
-	llm.RoleCheckInGate:   {"Check-in gate", "a decision model, asked before a check-in when the gate is on"},
-	llm.RoleExpert:        {"Expert", "ask_expert: answers instead of Dasyra when the user asks for the expert"},
-	llm.RoleBrowser:       {"Browser", "web_fetch: clicks through a site when its page alone does not answer"},
-	llm.RoleBrowserExpert: {"Browser: careful choice", "the same when the question is to choose something expensive"},
+	llm.RoleWebSearch:     {"Web search", "puts an answer together from search results"},
+	llm.RoleTextReader:    {"Text reader", "reads pages and documents, passes on the answer"},
+	llm.RoleTranscription: {"Voice transcription", "voice messages into text"},
+	llm.RoleEmbedding:     {"Embeddings", "search by meaning"},
+	llm.RoleCheckInGate:   {"Check-in gate", "decides if a check-in is worth it, when turned on"},
+	llm.RoleExpert:        {"Expert", "answers when the user asks for the expert"},
+	llm.RoleBrowser:       {"Browser", "clicks through a site when one page is not enough"},
+	llm.RoleBrowserExpert: {"Browser: careful choice", "the same, for choosing something expensive"},
+}
+
+// roleGroups split the roles on the page: Dasyra herself, her helpers on the web, the services behind.
+var roleGroups = []struct {
+	Heading string
+	Roles   []string
+}{
+	{"Dasyra", []string{llm.RoleDasyra, llm.RoleCheckIn, llm.RoleReminder, llm.RoleReflection}},
+	{"Web and research", []string{llm.RoleWebSearch, llm.RoleTextReader, llm.RoleBrowser, llm.RoleBrowserExpert, llm.RoleExpert}},
+	{"Services", []string{llm.RoleTranscription, llm.RoleEmbedding, llm.RoleCheckInGate}},
+}
+
+// rolePurposes are the purposes in the accounting where they are named differently from the role.
+var rolePurposes = map[string]string{llm.RoleDasyra: llm.PurposeChat, llm.RoleCheckIn: llm.PurposeCheckIn, llm.RoleReminder: llm.PurposeReminder}
+
+func purposeOf(role string) string {
+	if p, ok := rolePurposes[role]; ok {
+		return p
+	}
+	return role
 }
 
 // Notices after a redirect, by the saved query value.
 var notices = map[string]string{"provider": "Provider saved.", "deleted": "Provider deleted, its roles and prices were reset.",
-	"roles": "Roles saved, they apply from the next call.", "prices": "Prices saved, they count from the next call."}
+	"roles": "Roles saved, they apply from the next call."}
 
 func (a *Admin) aiPage(w http.ResponseWriter, r *http.Request, sess *session) {
 	a.renderAI(w, r, sess, http.StatusOK, notices[r.URL.Query().Get("saved")], "")
@@ -86,12 +120,20 @@ func (a *Admin) renderAI(w http.ResponseWriter, r *http.Request, sess *session, 
 	a.showAI(w, r, sess, status, func(v *aiView) { v.Notice, v.Error = notice, problem })
 }
 
-// renderAIDraft shows the page with a new provider's form filled as it was sent.
+// renderAIDraft shows the page with the provider's form filled as it was sent.
 func (a *Admin) renderAIDraft(w http.ResponseWriter, r *http.Request, sess *session, status int, notice, problem string, draft dom.AIProvider) {
 	a.showAI(w, r, sess, status, func(v *aiView) {
 		v.Notice, v.Error = notice, problem
 		if draft.ID == 0 {
-			v.Draft = formOf(draft)
+			v.Draft, v.Adding = formOf(draft), true
+			return
+		}
+		for i, p := range v.Providers {
+			if p.ID == draft.ID {
+				form := formOf(draft)
+				form.Masked = p.Masked // the key that is saved, not the one just typed
+				v.Providers[i].Form, v.Providers[i].Open = form, true
+			}
 		}
 	})
 }
@@ -114,7 +156,18 @@ func (a *Admin) showAI(w http.ResponseWriter, r *http.Request, sess *session, st
 		a.fail(w, err)
 		return
 	}
-	v := aiView{Title: "Models", CSRF: sess.csrf, Draft: formOf(dom.AIProvider{}), Efforts: efforts, Prices: priceRows(providers, roles, prices)}
+	from := periodStart(defaultPeriod)
+	purposes, err := a.Report.Grouped(ctx, "purpose", sqlite.Filter{From: from})
+	used, err2 := a.Report.Grouped(ctx, "model", sqlite.Filter{})
+	if err = firstErr(err, err2); err != nil {
+		a.fail(w, err)
+		return
+	}
+	spent := map[string]sqlite.Group{}
+	for _, g := range purposes {
+		spent[g.Name] = g
+	}
+	v := aiView{page: page{Title: "Models", Nav: "models", CSRF: sess.csrf}, Known: knownModels(roles, used), Draft: formOf(dom.AIProvider{}), Efforts: efforts}
 	for _, p := range providers {
 		row := providerRow{AIProvider: p, Masked: p.MaskedKey(), KindLabel: kindLabel(p.Kind), Form: formOf(p)}
 		for _, m := range llm.Models {
@@ -125,13 +178,36 @@ func (a *Admin) showAI(w http.ResponseWriter, r *http.Request, sess *session, st
 		row.Key = "" // never reaches the page
 		v.Providers = append(v.Providers, row)
 	}
-	for _, m := range llm.Models {
-		info := roleInfo[m.Role]
-		v.Roles = append(v.Roles, roleRow{Key: m.Role, Label: info[0], Hint: info[1], Default: m, Set: roles[m.Role],
-			NoEffort: m.Role == llm.RoleTranscription || m.Role == llm.RoleEmbedding || m.Role == llm.RoleCheckInGate})
+	for _, p := range priceRows(providers, roles, prices) {
+		if !p.Saved {
+			v.Unpriced++
+		}
+	}
+	for _, g := range roleGroups {
+		group := roleGroup{Heading: g.Heading}
+		for _, key := range g.Roles {
+			i := slices.IndexFunc(llm.Models, func(m llm.Model) bool { return m.Role == key })
+			info, cost := roleInfo[key], spent[purposeOf(key)]
+			group.Roles = append(group.Roles, roleRow{Key: key, Label: info[0], Hint: info[1], Default: llm.Models[i], Set: roles[key], Cost: cost.Cost, Calls: cost.Calls,
+				NoEffort: key == llm.RoleTranscription || key == llm.RoleEmbedding || key == llm.RoleCheckInGate})
+		}
+		v.Groups = append(v.Groups, group)
 	}
 	edit(&v)
 	a.render(w, "ai", status, v)
+}
+
+// knownModels are the ids to pick from while typing: the defaults, the ones set and the ones ever used.
+func knownModels(roles map[string]dom.AIRole, used []sqlite.Group) []string {
+	var ids []string
+	for _, m := range llm.Models {
+		ids = append(ids, m.ID, roles[m.Role].Model)
+	}
+	for _, g := range used {
+		ids = append(ids, g.Name)
+	}
+	slices.Sort(ids)
+	return slices.DeleteFunc(slices.Compact(ids), func(id string) bool { return id == "" })
 }
 
 func (a *Admin) saveProvider(w http.ResponseWriter, r *http.Request, sess *session) {
@@ -226,13 +302,28 @@ func (a *Admin) saveRoles(w http.ResponseWriter, r *http.Request, sess *session)
 	}
 	ctx := r.Context()
 	var roles []dom.AIRole
+	wrong := ""
 	for _, m := range llm.Models {
 		role, problem := a.roleFromForm(ctx, r, m)
-		if problem != "" {
-			a.renderAI(w, r, sess, http.StatusBadRequest, "", roleInfo[m.Role][0]+": "+problem)
-			return
+		if problem != "" && wrong == "" {
+			wrong = roleInfo[m.Role][0] + ": " + problem
 		}
 		roles = append(roles, role)
+	}
+	if wrong != "" {
+		a.showAI(w, r, sess, http.StatusBadRequest, func(v *aiView) {
+			v.Error, v.RolesDraft = wrong, true
+			for _, g := range v.Groups {
+				for i := range g.Roles {
+					for _, role := range roles {
+						if role.Role == g.Roles[i].Key {
+							g.Roles[i].Set = role
+						}
+					}
+				}
+			}
+		})
+		return
 	}
 	// Checked all first, so a wrong row saves nothing
 	for _, role := range roles {

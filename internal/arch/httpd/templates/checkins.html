@@ -1,69 +1,61 @@
-{{define "checkins"}}{{template "head" .Title}}
-<header class="top">
+{{define "checkins"}}{{template "top" .}}
+<header class="head">
     <div>
-        <div class="crumbs"><a href="/panel">← Spend</a></div>
         <h1>{{.Title}}</h1>
+        <p class="hint">When Dasyra writes first. Reminders and digests go out regardless</p>
     </div>
-    <form method="post" action="/logout">
-        <input type="hidden" name="csrf" value="{{.CSRF}}">
-        <button class="link" type="submit">Log out</button>
-    </form>
 </header>
+{{template "flash" .}}
 
-{{with .Notice}}<div class="flash">{{.}}</div>{{end}}
-{{with .Error}}<div class="flash error">{{.}}</div>{{end}}
-
-<form method="post" action="/panel/check-ins">
+<form class="plan" method="post" action="/panel/check-ins" data-track="{{if .Error}}draft{{end}}" data-home="/panel/check-ins">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <section class="card">
-        <h2>Hours</h2>
+        <div class="top"><h2>Hours</h2><span class="muted">{{.Zone}}</span></div>
         <div class="hours">
             {{range .Hours}}
-                <label class="hour"><input type="checkbox" name="hour" value="{{.Hour}}"{{if .On}} checked{{end}}> {{printf "%02d" .Hour}}:00</label>
+                <label class="hour"><input type="checkbox" name="hour" value="{{.Hour}}" aria-label="{{printf "%02d" .Hour}}:00"{{if .On}} checked{{end}}><span>{{printf "%02d" .Hour}}</span><small>{{if eq .Hour $.Now}}now{{end}}</small></label>
             {{end}}
         </div>
-        <p class="note">
-            Server time. At each hour Dasyra looks at every user and writes only when she has something to say. Users who talked in the
-            last 3 hours, or left two check-ins unanswered, are skipped. No hours turn check-ins off; reminders and digests still go out.
-        </p>
+        <p class="sentence num"><b data-hours>{{range $i, $h := .Plan.Hours}}{{if $i}}, {{end}}{{printf "%02d" $h}}:00{{else}}No check-ins{{end}}</b></p>
+        <details class="how">
+            <summary>Who is skipped</summary>
+            <p>At each hour Dasyra looks at every person and writes only when she has something to say. She skips anyone who talked in the last 3 hours or left two check-ins unanswered. A new person she is still getting to know gets one nudge after 20 hours of silence.</p>
+        </details>
     </section>
 
-    <section class="card">
-        <h2>Silent users</h2>
-        <div class="fields">
-            <label class="field">One check-in a day after, days
-                <input name="quiet_days" value="{{.Plan.QuietDays}}" inputmode="numeric">
-            </label>
-            <label class="field">No check-ins after, days
-                <input name="stop_days" value="{{.Plan.StopDays}}" inputmode="numeric">
-            </label>
+    <div class="two">
+        <div>
+            <section class="card">
+                <div class="top"><div><h2>Silent people</h2><p class="hint">Days without a message from them, until they write again. 0 turns a rule off</p></div></div>
+                <div class="fields">
+                    <label class="field"><span>Only at <span class="num" data-quiet>{{if ge .QuietHour 0}}{{printf "%02d" .QuietHour}}:00{{else}}no hour{{end}}</span> after</span><input type="number" min="0" max="365" name="quiet_days" value="{{.Plan.QuietDays}}" required></label>
+                    <label class="field"><span>Nothing after</span><input type="number" min="0" max="365" name="stop_days" value="{{.Plan.StopDays}}" required></label>
+                </div>
+            </section>
+            <section class="card">
+                <div class="top"><div><h2>Gate</h2><p class="hint">Most check-ins end with nothing to send. A cheap model can tell beforehand and save the run</p></div></div>
+                <label class="check"><input type="checkbox" name="gate"{{if .Plan.Gate}} checked{{end}}> Ask it before each check-in</label>
+                <div data-gate>
+                    <label class="field">Run from this probability of having something to say
+                        <span class="inline" style="align-items:center"><input type="range" min="0" max="1" step="0.01" name="threshold" value="{{.Plan.Threshold}}"><b class="num" data-threshold style="min-width:40px;text-align:right">{{.Plan.Threshold}}</b></span>
+                    </label>
+                </div>
+                <details class="how">
+                    <summary>How it decides</summary>
+                    <p><code>{{.GateModel}}</code> reads what Dasyra would see and answers with a probability. If it fails, the check-in runs. The answers are in the logs as "Check-in gate". The model is set on the <a href="/panel/ai">Models page</a>.</p>
+                </details>
+            </section>
         </div>
-        <p class="note">
-            Counted from the user's last message. The one check-in of a quiet user is the middle hour of the day{{if ge .QuietHour 0}}, now {{printf "%02d" .QuietHour}}:00{{end}}.
-            After the second limit she waits until the user writes again. 0 turns a rule off.
-        </p>
-    </section>
-
-    <section class="card">
-        <h2>Gate</h2>
-        <div class="fields">
-            <label class="field">&nbsp;
-                <span><input type="checkbox" name="gate"{{if .Plan.Gate}} checked{{end}} style="width:auto"> Ask the decision model first</span>
-            </label>
-            <label class="field">Threshold, probability of "worth writing"
-                <input name="threshold" value="{{.Plan.Threshold}}" inputmode="decimal">
-            </label>
-        </div>
-        <p class="note">
-            Before a check-in, {{.GateModel}} reads what Dasyra would see and answers how likely it is that she has something new to say.
-            Below the threshold the check-in is skipped without running Dasyra: most check-ins end with nothing to send. A failed gate lets
-            the check-in run. Its answers are in the logs ("Check-in gate"), its cost under "Check-in gate". The model is set on the
-            <a href="/panel/ai">models page</a>; only OpenRouter serves decision models.
-        </p>
-    </section>
-
-    <div class="actions">
-        <button class="btn primary" type="submit">Save check-ins</button>
+        <section class="card">
+            <div class="top"><div><h2>What each person gets now</h2><p class="hint">By the saved plan</p></div></div>
+            <dl class="facts num">
+                {{range .People}}
+                    <dt><a class="name" href="/panel/users/{{.ID}}">{{if .Name}}{{.Name}}{{else}}User #{{.ID}}{{end}}</a><div class="hint">wrote {{ago .Activity.WroteAt}}</div></dt>
+                    <dd>{{.CheckIns.Label}}{{with .CheckIns.Why}}<div class="hint">{{.}}</div>{{end}}</dd>
+                {{end}}
+            </dl>
+        </section>
     </div>
+    {{template "savebar" "Save check-ins"}}
 </form>
-{{template "foot"}}{{end}}
+{{template "end"}}{{end}}

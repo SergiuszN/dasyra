@@ -8,7 +8,10 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"path"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,11 +21,12 @@ import (
 
 // UsageReport is the AI cost accounting the panel shows, implemented by sqlite.Report.
 type UsageReport interface {
-	Totals(ctx context.Context, from *time.Time, user *int64) (sqlite.Totals, error)
-	ByUser(ctx context.Context, from *time.Time) ([]sqlite.Group, error)
-	Grouped(ctx context.Context, column string, from *time.Time, user *int64) ([]sqlite.Group, error)
-	Daily(ctx context.Context, from *time.Time, user *int64) (map[string]sqlite.Totals, error)
-	RepliesByUser(ctx context.Context, from time.Time) (map[int64]int, error)
+	Totals(ctx context.Context, f sqlite.Filter) (sqlite.Totals, error)
+	Grouped(ctx context.Context, by string, f sqlite.Filter) ([]sqlite.Group, error)
+	Series(ctx context.Context, by string, f sqlite.Filter, hourly bool) ([]sqlite.Point, error)
+	Calls(ctx context.Context, f sqlite.Filter, byCost bool, limit, offset int) ([]sqlite.Call, error)
+	Activity(ctx context.Context) (map[int64]sqlite.Activity, error)
+	RepliesByUser(ctx context.Context, f sqlite.Filter) (map[int64]int, error)
 	FirstAt(ctx context.Context) (time.Time, error)
 }
 
@@ -56,19 +60,18 @@ var pages = template.Must(template.New("").Funcs(funcs).ParseFS(templates, "temp
 
 const defaultPeriod = "30"
 
-// Days shown in the period switch, "all" is all time.
-var periods = []struct{ Key, Label string }{{"1", "Today"}, {"7", "7 days"}, {"30", "30 days"}, {"all", "All time"}}
-
 func (a *Admin) Register(mux *http.ServeMux) {
 	a.once.Do(func() {
 		if a.pause == 0 {
 			a.pause = 2 * time.Second
 		}
 	})
+	mux.Handle("GET /panel/static/", static)
 	mux.HandleFunc("GET /login", a.loginForm)
 	mux.HandleFunc("POST /login", a.login)
 	mux.HandleFunc("POST /logout", a.logout)
 	mux.HandleFunc("GET /panel", a.guard(a.dashboard))
+	mux.HandleFunc("GET /panel/usage.csv", a.guard(a.usageCSV))
 	mux.HandleFunc("GET /panel/users", a.guard(a.usersPage))
 	mux.HandleFunc("GET /panel/users/{id}", a.guard(a.user))
 	mux.HandleFunc("POST /panel/users/{id}/access", a.guard(a.setAccess))
@@ -82,8 +85,13 @@ func (a *Admin) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /panel/ai/providers/check", a.guard(a.checkProvider))
 	mux.HandleFunc("POST /panel/ai/providers/delete", a.guard(a.deleteProvider))
 	mux.HandleFunc("POST /panel/ai/roles", a.guard(a.saveRoles))
-	mux.HandleFunc("POST /panel/ai/prices", a.guard(a.savePrices))
-	mux.HandleFunc("POST /panel/ai/prices/suggest", a.guard(a.suggestPrices))
+	mux.HandleFunc("GET /panel/prices", a.guard(a.pricesPage))
+	mux.HandleFunc("POST /panel/prices", a.guard(a.savePrices))
+	mux.HandleFunc("POST /panel/prices/suggest", a.guard(a.suggestPrices))
+	mux.HandleFunc("POST /panel/prices/add", a.guard(a.addPrice))
+	mux.HandleFunc("POST /panel/prices/edit", a.guard(a.editPrice))
+	mux.HandleFunc("POST /panel/prices/lookup", a.guard(a.lookUpPrice))
+	mux.HandleFunc("POST /panel/prices/delete", a.guard(a.deletePrices))
 	mux.HandleFunc("GET /panel/check-ins", a.guard(a.checkInsPage))
 	mux.HandleFunc("POST /panel/check-ins", a.guard(a.saveCheckIns))
 }
@@ -94,7 +102,11 @@ func (a *Admin) guard(next func(http.ResponseWriter, *http.Request, *session)) h
 	return func(w http.ResponseWriter, r *http.Request) {
 		sess := a.sessions.get(w, r)
 		if sess.login == "" || !a.configured() {
-			http.Redirect(w, r, "/login", http.StatusFound)
+			to := "/login"
+			if r.Method == http.MethodGet && r.URL.Path != "/panel" {
+				to += "?next=" + url.QueryEscape(r.URL.RequestURI())
+			}
+			http.Redirect(w, r, to, http.StatusFound)
 			return
 		}
 		next(w, r, sess)
@@ -107,17 +119,25 @@ func (a *Admin) loginForm(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/panel", http.StatusFound)
 		return
 	}
-	a.render(w, "login", http.StatusOK, loginView{CSRF: sess.csrf, Configured: a.configured()})
+	a.render(w, "login", http.StatusOK, loginView{CSRF: sess.csrf, Next: panelPath(r.URL.Query().Get("next")), Configured: a.configured()})
 }
 
 func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 	sess := a.sessions.get(w, r)
 	if msg := a.check(sess, r.PostFormValue("login"), r.PostFormValue("password"), r.PostFormValue("csrf")); msg != "" {
-		a.render(w, "login", http.StatusUnauthorized, loginView{CSRF: sess.csrf, Configured: a.configured(), Error: msg})
+		a.render(w, "login", http.StatusUnauthorized, loginView{CSRF: sess.csrf, Next: panelPath(r.PostFormValue("next")), Configured: a.configured(), Error: msg})
 		return
 	}
 	a.sessions.login(w, r, sess, a.Login)
-	http.Redirect(w, r, "/panel", http.StatusFound)
+	http.Redirect(w, r, panelPath(r.PostFormValue("next")), http.StatusFound)
+}
+
+// panelPath lets the login lead only to a page of the panel.
+func panelPath(next string) string {
+	if u, err := url.Parse(next); err == nil && u.Host == "" && u.Scheme == "" && strings.HasPrefix(u.Path, "/panel/") && path.Clean(u.Path) == u.Path {
+		return u.RequestURI()
+	}
+	return "/panel"
 }
 
 // check returns why the login failed, "" when it succeeded.
@@ -145,109 +165,6 @@ func (a *Admin) logout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/login", http.StatusFound)
 }
 
-func (a *Admin) dashboard(w http.ResponseWriter, r *http.Request, sess *session) {
-	ctx, period, from := r.Context(), periodOf(r), periodStart(periodOf(r))
-	v := a.panel(r, sess, "AI spend", period)
-	users, err := a.Report.ByUser(ctx, from)
-	if err == nil {
-		err = a.fill(ctx, &v, from, nil)
-	}
-	replies, err2 := a.Report.RepliesByUser(ctx, a.since(ctx, from))
-	if err = firstErr(err, err2); err != nil {
-		a.fail(w, err)
-		return
-	}
-	v.Users, v.Replies, v.ShowReplies = userRows(users, replies), sumReplies(replies), true
-	if first, _ := a.Report.FirstAt(ctx); !first.IsZero() {
-		v.TrackedSince = first.Format("2 Jan 2006 15:04")
-	}
-	a.render(w, "dashboard", http.StatusOK, v)
-}
-
-func (a *Admin) user(w http.ResponseWriter, r *http.Request, sess *session) {
-	a.showUser(w, r, sess, http.StatusOK, func(v *panelView) { v.Notice = cookbookNotices[r.URL.Query().Get("saved")] })
-}
-
-// showUser loads the user page, edit sets what the request adds to it.
-func (a *Admin) showUser(w http.ResponseWriter, r *http.Request, sess *session, status int, edit func(*panelView)) {
-	ctx, period := r.Context(), periodOf(r)
-	// 0 is the bucket of calls made on nobody's behalf
-	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	var u *dom.User
-	if id > 0 {
-		if u, _ = a.Users.Get(ctx, id); u == nil {
-			http.NotFound(w, r)
-			return
-		}
-	}
-
-	from := periodStart(period)
-	title := "No user"
-	if u != nil {
-		title = nameOr(u.Name)
-	}
-	v := a.panel(r, sess, title, period)
-	v.Crumbs = "/panel?period=" + period
-	if err := a.fill(ctx, &v, from, &id); err != nil {
-		a.fail(w, err)
-		return
-	}
-	if u != nil {
-		replies, _ := a.Report.RepliesByUser(ctx, a.since(ctx, from))
-		v.Replies, v.ShowReplies, v.User = replies[id], true, u
-		c, err := a.Cookbooks.Cookbook(ctx, id)
-		if err != nil {
-			a.fail(w, err)
-			return
-		}
-		v.Cookbook = cookbookFormOf(c)
-	}
-	edit(&v)
-	a.render(w, "user", status, v)
-}
-
-// fill loads what both pages show: tiles, the daily chart and the breakdowns.
-func (a *Admin) fill(ctx context.Context, v *panelView, from *time.Time, user *int64) error {
-	totals, e0 := a.Report.Totals(ctx, from, user)
-	purposes, e1 := a.Report.Grouped(ctx, "purpose", from, user)
-	models, e2 := a.Report.Grouped(ctx, "model", from, user)
-	daily, e3 := a.Report.Daily(ctx, from, user)
-	v.Totals = totals
-	v.Purposes = breakdownOf("By purpose", purposes, purposeLabel)
-	v.Models = breakdownOf("By model", models, modelLabel)
-	v.Chart = chartOf(a.days(ctx, daily, from))
-	return firstErr(e0, e1, e2, e3)
-}
-
-func (a *Admin) panel(r *http.Request, sess *session, title, period string) panelView {
-	return panelView{Title: title, Path: r.URL.Path, Period: period, CSRF: sess.csrf}
-}
-
-// since is the period start, or the start of accounting for all time.
-func (a *Admin) since(ctx context.Context, from *time.Time) time.Time {
-	if from != nil {
-		return *from
-	}
-	if first, _ := a.Report.FirstAt(ctx); !first.IsZero() {
-		return first
-	}
-	return time.Now()
-}
-
-// days lists every day of the period, days without calls included, so the chart keeps its time scale.
-// Days before accounting started are not zero, they are unknown.
-func (a *Admin) days(ctx context.Context, daily map[string]sqlite.Totals, from *time.Time) []day {
-	start := midnight(a.since(ctx, nil))
-	if from != nil && from.After(start) {
-		start = *from
-	}
-	var days []day
-	for d, today := start, midnight(time.Now()); !d.After(today); d = d.AddDate(0, 0, 1) {
-		days = append(days, day{d, daily[d.Format("2006-01-02")].Cost})
-	}
-	return days
-}
-
 func (a *Admin) render(w http.ResponseWriter, name string, status int, data any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
@@ -259,16 +176,6 @@ func (a *Admin) render(w http.ResponseWriter, name string, status int, data any)
 func (a *Admin) fail(w http.ResponseWriter, err error) {
 	a.Log.Error("Admin panel failed", "error", err)
 	http.Error(w, "Internal error", http.StatusInternalServerError)
-}
-
-func periodOf(r *http.Request) string {
-	p := r.URL.Query().Get("period")
-	for _, known := range periods {
-		if known.Key == p {
-			return p
-		}
-	}
-	return defaultPeriod
 }
 
 // periodStart is the first midnight of the period, nil for all time.

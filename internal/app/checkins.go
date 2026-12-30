@@ -14,9 +14,6 @@ import (
 
 const (
 	onboardingNudgeAfter = 20 * time.Hour
-	// Two check-ins in a row without an answer and they stop until the user writes again: testers got
-	// a check-in five times a day for days, each apologizing for the previous ones. Reminders still go out
-	maxUnansweredCheckIns = 2
 	// A check-in right after a conversation only chases it: testers got one 40 minutes after an unanswered question
 	quietAfterTalk = 3 * time.Hour
 )
@@ -99,7 +96,7 @@ func (c *CheckIns) due(ctx context.Context, u *dom.User, plan dom.CheckInPlan) b
 	// Only check-ins count: with any assistant row counted, a reply plus one check-in already silenced a user
 	// for good, and daily digests kept a tester out of check-ins altogether
 	unanswered, err := c.Messages.CheckInsSinceUserMessage(ctx, u.ID)
-	return err == nil && unanswered < maxUnansweredCheckIns
+	return err == nil && unanswered < dom.MaxUnansweredCheckIns
 }
 
 // needsNudge: onboarding happens in live conversation, a user who went quiet gets exactly one nudge:

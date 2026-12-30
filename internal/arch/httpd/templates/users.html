@@ -1,97 +1,88 @@
-{{define "users"}}{{template "head" .Title}}
-<header class="top">
-    <div>
-        <div class="crumbs"><a href="/panel">← Spend</a></div>
-        <h1>{{.Title}}</h1>
-    </div>
-    <form method="post" action="/logout">
-        <input type="hidden" name="csrf" value="{{.CSRF}}">
-        <button class="link" type="submit">Log out</button>
-    </form>
-</header>
-
-{{with .Notice}}<div class="flash">{{.}}</div>{{end}}
-{{with .Error}}<div class="flash error">{{.}}</div>{{end}}
+{{define "users"}}{{template "top" .}}
+<header class="head"><h1>{{.Title}}</h1></header>
+{{template "flash" .}}
 
 <section class="card">
-    <h2>People</h2>
     <div class="scroll">
-        <table>
-            <tr><th>Name</th><th>With us since</th><th>Access</th><th></th></tr>
-            {{range .Users}}
+        <table class="cards">
+            <thead><tr><th>Name</th><th class="l">Last wrote</th><th class="l">Check-ins</th><th>Replies, 30 days</th><th>Spend, 30 days</th><th></th></tr></thead>
+            <tbody>
+            {{range .People}}
                 <tr>
-                    <td><a href="/panel/users/{{.ID}}">{{if .Name}}{{.Name}}{{else}}User #{{.ID}}{{end}}</a></td>
-                    <td>{{.CreatedAt.Format "2 Jan 2006"}}</td>
-                    <td>{{if .Disabled}}<span class="muted">off since {{.DisabledAt.Format "2 Jan 2006"}}</span>{{else if eq .ChatID 0}}<span class="muted">no chat yet</span>{{else}}on{{end}}</td>
-                    <td>
-                        {{if ne .ID 1}}
-                        <form method="post" action="/panel/users/{{.ID}}/access">
-                            <input type="hidden" name="csrf" value="{{$.CSRF}}">
-                            {{if .Disabled}}
-                                <button class="btn" type="submit" name="access" value="on">Turn on</button>
-                            {{else}}
-                                <button class="btn danger" type="submit" name="access" value="off"
-                                        onclick="return confirm('Turn {{.Name}} off? Dasyra stops answering and writing to them, their data stays.')">Turn off</button>
-                            {{end}}
-                        </form>
-                        {{else}}<span class="muted">owner</span>{{end}}
-                    </td>
+                    <td><a class="name" href="/panel/users/{{.ID}}">{{if .Name}}{{.Name}}{{else}}User #{{.ID}}{{end}}</a><span class="hint">since {{date .CreatedAt}}</span></td>
+                    <td data-l="Last wrote" class="l">{{ago .Activity.WroteAt}}</td>
+                    <td data-l="Check-ins" class="l wrap">{{.CheckIns.Label}}{{with .CheckIns.Why}}<span class="hint">{{.}}</span>{{end}}</td>
+                    <td data-l="Replies, 30 days">{{num .Replies}}</td>
+                    <td data-l="Spend, 30 days">{{money .Cost}} <span class="muted">{{percent .Cost $.Total}}</span></td>
+                    <td class="full">{{if .Owner}}<span class="muted">owner</span>{{else}}{{template "access" (access . $.CSRF "list")}}{{end}}</td>
                 </tr>
             {{end}}
+            </tbody>
         </table>
     </div>
-    <p class="note">
-        A user turned off gets "Dasyra is invite-only" to every message, gets no check-ins, reminders or nightly reflection,
-        and costs nothing. Memories, history and notes stay, turning them back on picks up where they left off.
-    </p>
 </section>
 
+{{if .Off}}
 <section class="card">
-    <h2>Invites</h2>
-    <form method="post" action="/panel/invites">
+    <div class="top"><div><h2>Turned off</h2><p class="hint">They get "Dasyra is invite-only" to every message and cost nothing, their data stays</p></div></div>
+    <table class="cards">
+        <tbody>
+        {{range .Off}}
+            <tr>
+                <td><a class="name" href="/panel/users/{{.ID}}">{{if .Name}}{{.Name}}{{else}}User #{{.ID}}{{end}}</a><span class="hint">off since {{date .DisabledAt}}, last wrote {{ago .Activity.WroteAt}}</span></td>
+                <td>{{template "access" (access . $.CSRF "list")}}</td>
+            </tr>
+        {{end}}
+        </tbody>
+    </table>
+</section>
+{{end}}
+
+<section class="card" id="invites">
+    <div class="top"><div><h2>Invites</h2><p class="hint">A link works once: the person opens it and taps Start in Telegram</p></div></div>
+    <form class="inline" method="post" action="/panel/invites">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
-        <div class="fields">
-            <label class="field">For whom, optional
-                <input name="note" placeholder="Anna, from work">
-            </label>
-            <div><button class="btn primary" type="submit">Create invite link</button></div>
-        </div>
+        <label class="field">For whom, optional <input name="note" placeholder="Anna, from work"></label>
+        <button class="btn primary" type="submit">Create link</button>
     </form>
     {{if .Open}}
-    <div class="scroll" style="margin-top:14px">
-        <table>
-            <tr><th>Link</th><th>For</th><th>Created</th><th></th></tr>
+    <div class="group">
+        <h3>Waiting</h3>
+        <table class="cards">
+            <tbody>
             {{range .Open}}
                 <tr>
-                    <td><input readonly value="{{.Link}}" onclick="this.select()"></td>
-                    <td>{{.Note}}</td>
-                    <td>{{.CreatedAt.Format "2 Jan 2006 15:04"}}</td>
-                    <td>
+                    <td><span class="name">{{if .Note}}{{.Note}}{{else}}No note{{end}}</span><span class="hint">created {{.CreatedAt.Format "2 Jan 2006 15:04"}}</span></td>
+                    <td class="full" style="width:60%"><div class="inline"><input readonly value="{{.Link}}" aria-label="Invite link"><button class="btn" type="button" data-copy>Copy</button></div></td>
+                    <td class="full">
                         <form method="post" action="/panel/invites/revoke">
                             <input type="hidden" name="csrf" value="{{$.CSRF}}">
                             <input type="hidden" name="code" value="{{.Code}}">
-                            <button class="btn danger" type="submit">Revoke</button>
+                            <button class="btn small quiet danger" type="submit" data-confirm="Revoke this invite?" data-detail="The link stops working. You can always create a new one.">Revoke</button>
                         </form>
                     </td>
                 </tr>
             {{end}}
+            </tbody>
         </table>
     </div>
     {{end}}
     {{if .Used}}
-    <div class="scroll" style="margin-top:14px">
+    <details class="how">
+        <summary>Used invites, {{len .Used}}</summary>
         <table>
-            <tr><th>Used by</th><th>For</th><th>Used</th></tr>
+            <thead><tr><th>Person</th><th class="l">Note</th><th>Used</th></tr></thead>
+            <tbody>
             {{range .Used}}
                 <tr>
-                    <td>{{if .User}}<a href="/panel/users/{{.UserID}}">{{.User}}</a>{{else}}<span class="muted">#{{.UserID}}</span>{{end}}</td>
-                    <td>{{.Note}}</td>
-                    <td>{{.UsedAt.Format "2 Jan 2006 15:04"}}</td>
+                    <td>{{if .User}}<a class="name" href="/panel/users/{{.UserID}}">{{.User}}</a>{{else}}<span class="muted">#{{.UserID}}</span>{{end}}</td>
+                    <td class="l wrap">{{.Note}}</td>
+                    <td>{{date .UsedAt}}</td>
                 </tr>
             {{end}}
+            </tbody>
         </table>
-    </div>
+    </details>
     {{end}}
-    <p class="note">Each link works once: the person opens it and taps Start in Telegram. A revoked link no longer lets anyone in.</p>
 </section>
-{{template "foot"}}{{end}}
+{{template "end"}}{{end}}

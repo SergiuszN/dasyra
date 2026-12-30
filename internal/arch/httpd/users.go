@@ -1,21 +1,24 @@
 package httpd
 
 import (
+	"context"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"dasyra/internal/arch/sqlite"
 	"dasyra/internal/dom"
 )
 
 // The users page: who has access, turning a user off and back on, and invite links for new ones.
 
 type usersView struct {
-	Title, CSRF   string
-	Notice, Error string
-	Users         []*dom.User
-	Open, Used    []inviteRow
+	page
+	People, Off []personRow
+	Open, Used  []inviteRow
+	Total       float64 // spend of the last 30 days
 }
 
 type inviteRow struct {
@@ -32,23 +35,63 @@ func (a *Admin) usersPage(w http.ResponseWriter, r *http.Request, sess *session)
 	a.renderUsers(w, r, sess, http.StatusOK, usersNotices[r.URL.Query().Get("saved")], "")
 }
 
+// personRow is one user with what the owner decides by: when they last wrote, what check-ins they get, what they cost.
+type personRow struct {
+	*dom.User
+	Label    string
+	Activity sqlite.Activity
+	CheckIns checkInState
+	Cost     float64
+	Replies  int
+}
+
+func (p personRow) Owner() bool { return p.ID == dom.OwnerID }
+
+// people lists all users, those turned off apart.
+func (a *Admin) people(ctx context.Context, plan dom.CheckInPlan) (on, off []personRow, err error) {
+	from := periodStart(defaultPeriod)
+	users, e0 := a.Users.All(ctx)
+	activity, e1 := a.Report.Activity(ctx)
+	costs, e2 := a.Report.Grouped(ctx, "user", sqlite.Filter{From: from})
+	replies, e3 := a.Report.RepliesByUser(ctx, sqlite.Filter{From: from})
+	if err := firstErr(e0, e1, e2, e3); err != nil {
+		return nil, nil, err
+	}
+	cost := map[int64]float64{}
+	for _, g := range costs {
+		cost[g.UserID] = g.Cost
+	}
+	for _, u := range users {
+		act := activity[u.ID]
+		row := personRow{User: u, Label: nameOr(u.Name), Activity: act, CheckIns: checkInsOf(u, act, plan, time.Now()), Cost: cost[u.ID], Replies: replies[u.ID]}
+		if u.Disabled() {
+			off = append(off, row)
+		} else {
+			on = append(on, row)
+		}
+	}
+	return on, off, nil
+}
+
 func (a *Admin) renderUsers(w http.ResponseWriter, r *http.Request, sess *session, status int, notice, problem string) {
 	ctx := r.Context()
-	users, err := a.Users.All(ctx)
-	invites, err2 := a.Invites.All(ctx)
-	if err = firstErr(err, err2); err != nil {
+	plan, err := a.Plans.CheckInPlan(ctx)
+	on, off, err2 := a.people(ctx, plan)
+	invites, err3 := a.Invites.All(ctx)
+	if err = firstErr(err, err2, err3); err != nil {
 		a.fail(w, err)
 		return
 	}
 	names := map[int64]string{}
-	for _, u := range users {
-		names[u.ID] = nameOr(u.Name)
+	total := 0.0
+	for _, p := range slices.Concat(on, off) {
+		names[p.ID], total = p.Label, total+p.Cost
 	}
 	bot := ""
 	if a.BotName != nil {
 		bot, _ = a.BotName(ctx)
 	}
-	v := usersView{Title: "Users", CSRF: sess.csrf, Notice: notice, Error: problem, Users: users}
+	v := usersView{page: page{Title: "People", Nav: "people", CSRF: sess.csrf, Notice: notice, Error: problem}, People: on, Off: off, Total: total}
 	for _, i := range invites {
 		row := inviteRow{Invite: i, Link: "/start " + i.Code, User: names[i.UserID]}
 		if bot != "" {
@@ -116,5 +159,9 @@ func (a *Admin) setAccess(w http.ResponseWriter, r *http.Request, sess *session)
 	if off {
 		saved = "off"
 	}
-	http.Redirect(w, r, "/panel/users?saved="+saved, http.StatusFound)
+	back := "/panel/users"
+	if r.PostFormValue("back") == "user" {
+		back += "/" + strconv.FormatInt(id, 10)
+	}
+	http.Redirect(w, r, back+"?saved="+saved, http.StatusFound)
 }

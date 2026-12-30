@@ -1,12 +1,15 @@
 package httpd
 
 import (
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"dasyra/internal/app/llm"
+	"dasyra/internal/arch/sqlite"
 	"dasyra/internal/dom"
 )
 
@@ -14,17 +17,72 @@ import (
 // that asks a decision model before each check-in.
 
 type checkInsView struct {
-	Title, CSRF   string
-	Notice, Error string
-	Plan          dom.CheckInPlan
-	Hours         []hourBox
-	QuietHour     int
-	GateModel     string // set on the models page
+	page
+	Plan      dom.CheckInPlan
+	Hours     []hourBox
+	QuietHour int
+	GateModel string // set on the models page
+	Now       int    // the server's hour
+	Zone      string
+	People    []personRow // what the saved plan means for each user
 }
 
 type hourBox struct {
 	Hour int
 	On   bool
+}
+
+// checkInState is what the plan gives one user now.
+type checkInState struct {
+	Label, Why string
+	Quiet      bool // fewer than the plan's hours, or none
+}
+
+// checkInsOf explains the rules of app.CheckIns for one user.
+func checkInsOf(u *dom.User, act sqlite.Activity, plan dom.CheckInPlan, now time.Time) checkInState {
+	silent := now.Sub(act.WroteAt)
+	switch {
+	case u.Disabled():
+		return checkInState{"None", "access is off", true}
+	case u.ChatID == 0:
+		return checkInState{"None", "no Telegram chat yet", true}
+	case len(plan.Hours) == 0:
+		return checkInState{"None", "check-ins are turned off", true}
+	case !u.HasProfile():
+		return checkInState{"One nudge", "still getting to know each other", true}
+	case act.WroteAt.IsZero():
+		return checkInState{"None", "never wrote", true}
+	case plan.StopDays > 0 && silent >= time.Duration(plan.StopDays)*24*time.Hour:
+		return checkInState{"Paused", "silent for " + count(plan.StopDays, "day") + " or more, until they write", true}
+	case act.Unanswered >= dom.MaxUnansweredCheckIns:
+		return checkInState{"Paused", count(act.Unanswered, "check-in") + " unanswered, until they write", true}
+	case plan.QuietDays > 0 && silent >= time.Duration(plan.QuietDays)*24*time.Hour:
+		return checkInState{"Once a day", fmt.Sprintf("at %02d:00, silent for %s or more", plan.QuietHour(), count(plan.QuietDays, "day")), true}
+	}
+	return checkInState{Label: "Up to " + strconv.Itoa(len(plan.Hours)) + " a day"}
+}
+
+func count(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	if stem, ok := strings.CutSuffix(noun, "y"); ok && noun == "reply" {
+		return fixed(float64(n), 0) + " " + stem + "ies"
+	}
+	return fixed(float64(n), 0) + " " + noun + "s"
+}
+
+// nextCheckIn is the next hour of the plan, "" without hours.
+func nextCheckIn(plan dom.CheckInPlan, now time.Time) string {
+	if len(plan.Hours) == 0 {
+		return ""
+	}
+	for _, h := range plan.Hours {
+		if h > now.Hour() {
+			return fmt.Sprintf("today at %02d:00", h)
+		}
+	}
+	return fmt.Sprintf("tomorrow at %02d:00", plan.Hours[0])
 }
 
 func (a *Admin) checkInsPage(w http.ResponseWriter, r *http.Request, sess *session) {
@@ -62,7 +120,15 @@ func (a *Admin) renderCheckIns(w http.ResponseWriter, r *http.Request, sess *ses
 		a.fail(w, err)
 		return
 	}
-	v := checkInsView{Title: "Check-ins", CSRF: sess.csrf, Notice: notice, Error: problem, Plan: plan, QuietHour: plan.QuietHour(), GateModel: llm.CheckInGate.ID}
+	saved, err := a.Plans.CheckInPlan(r.Context())
+	people, _, err2 := a.people(r.Context(), saved)
+	if err = firstErr(err, err2); err != nil {
+		a.fail(w, err)
+		return
+	}
+	now := time.Now()
+	v := checkInsView{page: page{Title: "Check-ins", Nav: "checkins", CSRF: sess.csrf, Notice: notice, Error: problem}, Plan: plan, QuietHour: plan.QuietHour(),
+		GateModel: llm.CheckInGate.ID, Now: now.Hour(), Zone: now.Location().String(), People: people}
 	if m := roles[llm.RoleCheckInGate].Model; m != "" {
 		v.GateModel = m
 	}
