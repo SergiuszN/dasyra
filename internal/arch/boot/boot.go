@@ -65,8 +65,18 @@ func build(work context.Context, cfg Config, db *sqlite.DB, log *slog.Logger, be
 	recall := tool.Recall{Memories: memories, Meaning: meaning}
 	reader := tool.TextReader{AI: model, Log: log}
 	pdf := &web.PDF{Log: log}
-	fetch := tool.WebFetch{Pages: web.NewPages(pdf, false), Reader: reader, Log: log}
+	var browser web.Renderer
+	var tabs tool.TabOpener
+	if cfg.BrowserURL != "" {
+		chrome := web.NewBrowser(cfg.BrowserURL, cfg.BrowserProxy, cfg.ProxyListen, log)
+		browser, tabs = chrome, chrome
+	}
+	fetch := tool.WebFetch{Pages: web.NewPages(pdf, browser, false, log), Reader: reader, Log: log}
 	search := tool.WebSearch{Search: web.NewSearch(cfg.SearxngURL, cfg.BraveKey, log), Fetch: fetch, AI: model, Log: log}
+	// A search reads several pages in a row, so only a page asked for by itself is worked through
+	if tabs != nil {
+		fetch.Browsing = &tool.Browsing{Browser: tabs, AI: model, Log: log}
+	}
 	fetchJSON := tool.FetchJSON{API: web.NewJSON(false)}
 	expertTools := []tool.Tool{search, fetch, fetchJSON}
 	if bench != nil {

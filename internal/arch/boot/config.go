@@ -15,6 +15,9 @@ type Config struct {
 	OpenRouterKey string
 	SearxngURL    string
 	BraveKey      string // Brave Search API, the fallback when SearXNG fails
+	BrowserURL    string // headless Chrome (DevTools address), empty = plain requests only
+	BrowserProxy  string // our proxy as the browser container sees it, its only way out
+	ProxyListen   string
 	TelegramToken string
 	OwnerChatID   int64 // binds the owner account (user 1) to its chat on first start
 	WebhookSecret string
@@ -35,6 +38,9 @@ func ConfigFromEnv() (Config, error) {
 		OpenRouterKey: os.Getenv("OPENROUTER_API_KEY"),
 		SearxngURL:    env("SEARXNG_URL", "http://searxng:8080"),
 		BraveKey:      os.Getenv("BRAVE_API_KEY"),
+		BrowserURL:    os.Getenv("BROWSER_URL"),
+		BrowserProxy:  env("BROWSER_PROXY", "dasyra:8081"),
+		ProxyListen:   env("BROWSER_PROXY_LISTEN", ":8081"),
 		TelegramToken: os.Getenv("TELEGRAM_BOT_TOKEN"),
 		OwnerChatID:   owner,
 		WebhookSecret: os.Getenv("TELEGRAM_WEBHOOK_SECRET"),

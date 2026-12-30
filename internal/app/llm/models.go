@@ -21,6 +21,8 @@ const (
 	RoleEmbedding     = "embedding"
 	RoleCheckInGate   = "check_in_gate"
 	RoleExpert        = "expert"
+	RoleBrowser       = "browser"
+	RoleBrowserExpert = "browser_expert"
 )
 
 // Model is a model with the reasoning effort a role runs it at.
@@ -55,7 +57,12 @@ var (
 	// Expert answers when the user asks Dasyra to ask the expert: a big model without her rules and style,
 	// with the web, its answer goes to the user instead of hers
 	Expert = Model{RoleExpert, sol, "medium"}
+	// Browser clicks through a site for web_fetch when the page alone does not answer: many steps with whole pages in each
+	Browser = Model{RoleBrowser, luna, "low"}
+	// BrowserExpert does the same when the task is to choose: it also decides what to open, so it runs the whole task
+	// Sonnet chose better but cost about 25x more per question, set it in the panel where that is fine
+	BrowserExpert = Model{RoleBrowserExpert, haiku, "high"}
 )
 
 // Models are all the roles with their defaults, in the order the admin panel shows them.
-var Models = []Model{Dasyra, DasyraCheckIn, DasyraReminder, Reflection, WebSearch, TextReader, Transcription, Embedding, CheckInGate, Expert}
+var Models = []Model{Dasyra, DasyraCheckIn, DasyraReminder, Reflection, WebSearch, TextReader, Transcription, Embedding, CheckInGate, Expert, Browser, BrowserExpert}

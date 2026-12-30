@@ -21,6 +21,7 @@ type Searcher interface {
 
 // Page is the readable text of a page or an online PDF.
 type Page struct {
+	URL      string // where it was read, after redirects
 	Text     string
 	Document bool // came from a PDF
 }

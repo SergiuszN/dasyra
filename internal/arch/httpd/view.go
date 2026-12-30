@@ -88,16 +88,18 @@ func breakdownOf(heading string, groups []sqlite.Group, label func(string) strin
 }
 
 var purposes = map[string]string{
-	"chat":          "Chat replies",
-	"check_in":      "Check-ins",
-	"check_in_gate": "Check-in gate",
-	"reminder":      "Reminders and digests",
-	"reflection":    "Nightly reflection",
-	"web_search":    "Web search: answer synthesis",
-	"text_reader":   "Reading pages and files",
-	"transcription": "Voice transcription",
-	"embedding":     "Embeddings for search by meaning",
-	"expert":        "Expert answers",
+	"chat":           "Chat replies",
+	"check_in":       "Check-ins",
+	"check_in_gate":  "Check-in gate",
+	"reminder":       "Reminders and digests",
+	"reflection":     "Nightly reflection",
+	"web_search":     "Web search: answer synthesis",
+	"text_reader":    "Reading pages and files",
+	"transcription":  "Voice transcription",
+	"embedding":      "Embeddings for search by meaning",
+	"expert":         "Expert answers",
+	"browser":        "Browser tasks",
+	"browser_expert": "Browser tasks: careful choice",
 }
 
 func purposeLabel(p string) string {

@@ -70,6 +70,8 @@ var roleInfo = map[string][2]string{
 	llm.RoleEmbedding:     {"Embeddings", "search by meaning, the /embeddings endpoint"},
 	llm.RoleCheckInGate:   {"Check-in gate", "a decision model, asked before a check-in when the gate is on"},
 	llm.RoleExpert:        {"Expert", "ask_expert: answers instead of Dasyra when the user asks for the expert"},
+	llm.RoleBrowser:       {"Browser", "web_fetch: clicks through a site when its page alone does not answer"},
+	llm.RoleBrowserExpert: {"Browser: careful choice", "the same when the question is to choose something expensive"},
 }
 
 // Notices after a redirect, by the saved query value.

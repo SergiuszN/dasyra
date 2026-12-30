@@ -36,8 +36,10 @@ Self-hosted: one small Go binary and a SQLite file. Usually under a dollar a mon
 
 ## What she is not
 
-Dasyra is deliberately narrow. She has **no shell, no access to your files, no plugins and no browser automation**.
+Dasyra is deliberately narrow. She has **no shell, no access to your files and no plugins**.
 She can't run commands on your server or reach your home network: web requests to internal addresses are refused.
+Pages open in a headless Chrome in its own container when needed. There she can search and set filters on a site, but
+she has no accounts, and fields for passwords, contacts and messages are closed to her, so she can't log in or order.
 The only service of yours she talks to is a cookbook you connect yourself, with that user's own token.
 The worst she can do is send you a bad message. That is the point: you can tell her about your whole life without
 handing her your machine.

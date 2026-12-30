@@ -13,7 +13,8 @@ import (
 	"dasyra/internal/app/tool"
 )
 
-const browserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+// The whole string: many shops and small sites answer 403 to a cut one.
+const browserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36"
 
 // Addresses a model-chosen URL must never reach: SearXNG, other containers, the host and the Tailscale network.
 var internal = prefixes(
@@ -52,9 +53,9 @@ func checkURL(raw string) (*url.URL, error) {
 	return u, nil
 }
 
-// newClient refuses internal addresses at connect time, so DNS tricks and redirects to the internal network
+// newDialer refuses internal addresses at connect time, so DNS tricks and redirects to the internal network
 // fail too. allowPrivate is for tests against local servers.
-func newClient(timeout time.Duration, allowPrivate, followRedirects bool) *http.Client {
+func newDialer(allowPrivate bool) *net.Dialer {
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
 	if !allowPrivate {
 		dialer.Control = func(_, address string, _ syscall.RawConn) error {
@@ -65,7 +66,16 @@ func newClient(timeout time.Duration, allowPrivate, followRedirects bool) *http.
 			return nil
 		}
 	}
-	client := &http.Client{Timeout: timeout, Transport: &http.Transport{DialContext: dialer.DialContext, Proxy: nil}}
+	return dialer
+}
+
+// newTransport asks for HTTP/2 explicitly: a custom dialer turns it off, and some sites refuse HTTP/1.1 clients.
+func newTransport(allowPrivate bool) *http.Transport {
+	return &http.Transport{DialContext: newDialer(allowPrivate).DialContext, Proxy: nil, ForceAttemptHTTP2: true}
+}
+
+func newClient(timeout time.Duration, allowPrivate, followRedirects bool) *http.Client {
+	client := &http.Client{Timeout: timeout, Transport: newTransport(allowPrivate)}
 	if !followRedirects {
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}

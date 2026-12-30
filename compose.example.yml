@@ -11,17 +11,34 @@ services:
     environment:
       DB_PATH: /data/db.sqlite
       SEARXNG_URL: http://searxng:8080
+      BROWSER_URL: http://browser:9222
     volumes:
       # SQLite keeps its -wal and -shm files next to the database
       - ./data:/data
     ports:
       - "8080:8080"
+    networks: [default, browser]
 
   searxng:
     image: searxng/searxng:latest
     restart: unless-stopped
     volumes:
       - ./searxng:/etc/searxng:ro
+
+  # Headless Chrome for pages that need JavaScript (without it and BROWSER_URL she reads pages with plain requests).
+  # It runs strangers' scripts, so it sees nothing but the bot: its way to the internet is the bot's proxy on :8081,
+  # which refuses internal addresses.
+  browser:
+    image: chromedp/headless-shell:160.0.8195.45
+    # Chrome itself starts with the first page and stops after a minute without any
+    entrypoint: ["bash", "/start.sh"]
+    volumes:
+      - ./browser/start.sh:/start.sh:ro
+    restart: unless-stopped
+    init: true
+    shm_size: 512m
+    mem_limit: 1500m
+    networks: [browser]
 
   # Optional cookbook (--profile cookbook): connect it to a user in the admin panel with the API address
   # http://mealie:9000 and a token from the user's Mealie profile. Set BASE_URL to where you open it.
@@ -36,3 +53,7 @@ services:
       - ./mealie:/app/data
     ports:
       - "9925:9000"
+
+networks:
+  browser:
+    internal: true

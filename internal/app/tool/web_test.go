@@ -144,3 +144,13 @@ func TestFetchJSONResults(t *testing.T) {
 		}
 	}
 }
+
+func TestPageReaderSeesTheAddress(t *testing.T) {
+	ai := &surfing{}
+	p := pages{"https://cars.pl/?to=60000": {URL: "https://cars.pl/list?to=60000", Text: "628 cars"}}
+	fetch := tool.WebFetch{Pages: p, Reader: tool.TextReader{AI: ai, Log: discard}, Log: discard}
+	fetch.Run(ctx, session, tool.Args{"url": "https://cars.pl/?to=60000", "question": "how many"})
+	if !strings.Contains(ai.all, "https://cars.pl/list?to=60000") || !strings.Contains(ai.all, "628 cars") {
+		t.Errorf("the reader got %q", ai.all)
+	}
+}

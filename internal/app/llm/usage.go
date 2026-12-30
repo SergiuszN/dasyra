@@ -14,6 +14,8 @@ const (
 	PurposeTranscription = "transcription"
 	PurposeEmbedding     = "embedding"
 	PurposeExpert        = "expert"
+	PurposeBrowser       = "browser"
+	PurposeBrowserExpert = "browser_expert"
 	PurposeOther         = "other"
 )
 

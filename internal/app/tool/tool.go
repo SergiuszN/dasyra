@@ -22,6 +22,8 @@ type Session struct {
 	Cookbook *dom.Cookbook   // nil when the user has none connected
 	Recipes  map[string]bool // slugs of the cookbook recipes read in full, only they can be rewritten
 	Expert   *ExpertAnswer   // set by ask_expert: it ends the run and goes to the user instead of her reply
+	Browses  int             // sites worked through in the browser in this run
+	Careful  bool            // the stronger browser model was used in this run
 }
 
 func NewSession(u *dom.User) *Session {

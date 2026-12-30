@@ -37,7 +37,7 @@ func (j *JSON) Query(ctx context.Context, raw, filter string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	body, _, err := get(ctx, j.client, u.String(), "application/json", maxJSONBytes)
+	body, _, _, err := get(ctx, j.client, u.String(), "application/json", maxJSONBytes)
 	var status *statusError
 	switch {
 	case errors.Is(err, tool.ErrNotPublic):

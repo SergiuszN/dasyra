@@ -10,20 +10,27 @@ import (
 
 const WebFetchName = "web_fetch"
 
+// WebFetch answers a question about a page, going as far as it takes: a plain request, a real browser when the site
+// refuses it (both in Pages), and working through the site when the answer is a few clicks away.
 type WebFetch struct {
-	Pages  PageReader
-	Reader TextReader
-	Log    *slog.Logger
+	Pages    PageReader
+	Reader   TextReader
+	Browsing *Browsing // nil: pages are only read
+	Log      *slog.Logger
 }
 
-func (WebFetch) Spec() llm.Tool {
-	return Spec(WebFetchName, "Read a web page or an online PDF and answer a question about it. Shops and stats sites often block bots or build their tables with JavaScript, so the page comes back empty or without the numbers: for prices, stats, rates or game meta look for a public JSON API (fetch_json) instead of reading such pages. A source that gives nothing is not retried: find another route, and tell the user about it once.",
+func (t WebFetch) Spec() llm.Tool {
+	about := "Read a web page or an online PDF and answer a question about it. Shops and stats sites often block bots or build their tables with JavaScript, so the page comes back empty or without the numbers: for prices, stats, rates or game meta look for a public JSON API (fetch_json) instead of reading such pages."
+	if t.Browsing != nil {
+		about = "Read a web page or an online PDF and answer a question about it. The answer may also be behind the site's own search, filters, dates or lists (listings, shops, timetables, tickets): give the site's page and a question with all the criteria, it is worked through for you, which takes a few minutes. Never make up filter parameters in the URL, sites silently ignore wrong ones: put the criteria in the question. No logins, orders or messages. For stats, rates or game meta a public JSON API (fetch_json) is more exact."
+	}
+	return Spec(WebFetchName, about+" A source that gives nothing is not retried: find another route, and tell the user about it once.",
 		Str("url", "Page URL").Required(),
 		Str("question", "What to find on the page").Required(),
 	)
 }
 
-func (t WebFetch) Run(ctx context.Context, _ *Session, a Args) (string, error) {
+func (t WebFetch) Run(ctx context.Context, s *Session, a Args) (string, error) {
 	url := a.String("url")
 	if url == "" {
 		return "Error: URL is required to fetch web content.", nil
@@ -45,5 +52,15 @@ func (t WebFetch) Run(ctx context.Context, _ *Session, a Args) (string, error) {
 	if page.Document {
 		return t.Reader.Answer(ctx, page.Text, a.String("question"), documentLimit, "document"), nil
 	}
-	return t.Reader.Answer(ctx, page.Text, a.String("question"), pageLimit, "page"), nil
+	question := a.String("question")
+	if t.Browsing == nil || question == "" || !t.Browsing.Allowed(s) {
+		return t.Reader.Answer(ctx, page.withAddress(), question, pageLimit, "page"), nil
+	}
+	answer, browse, careful := t.Reader.AnswerOrBrowse(ctx, page, question)
+	if browse {
+		if answer = t.Browsing.Do(ctx, s, url, question, careful); answer == "" {
+			answer = t.Reader.Answer(ctx, page.withAddress(), question, pageLimit, "page")
+		}
+	}
+	return answer, nil
 }

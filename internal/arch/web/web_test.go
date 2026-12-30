@@ -48,7 +48,7 @@ func TestCheckURL(t *testing.T) {
 
 func TestPublicOnlyClientRefusesLocalServers(t *testing.T) {
 	url := serve(t, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("secret")) })
-	_, err := NewPages(PDF{}, false).Read(ctx, url)
+	_, err := NewPages(PDF{}, nil, false, quiet).Read(ctx, url)
 	if !errors.Is(err, tool.ErrNotPublic) {
 		t.Fatalf("got %v", err)
 	}
@@ -87,8 +87,8 @@ func TestPagesReadsHTMLAndSkipsBinaries(t *testing.T) {
 			w.Write([]byte("<body><p>Menu prices</p></body>"))
 		}
 	})
-	pages := NewPages(PDF{}, true)
-	if p, err := pages.Read(ctx, url+"/redirect"); err != nil || p.Text != "Menu prices" || p.Document {
+	pages := NewPages(PDF{}, nil, true, quiet)
+	if p, err := pages.Read(ctx, url+"/redirect"); err != nil || p.Text != "Menu prices" || p.Document || p.URL != url+"/" {
 		t.Fatalf("html: %+v %v", p, err)
 	}
 	if p, err := pages.Read(ctx, url+"/img"); err == nil || p.Text != "" {
@@ -105,7 +105,7 @@ func (f fakePDF) Extract(context.Context, []byte) string { return string(f) }
 
 func TestPagesSendsPDFsToTheExtractor(t *testing.T) {
 	url := serve(t, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("\n%PDF-1.7 binary")) })
-	p, err := NewPages(fakePDF("price list"), true).Read(ctx, url)
+	p, err := NewPages(fakePDF("price list"), nil, true, quiet).Read(ctx, url)
 	if err != nil || p.Text != "price list" || !p.Document {
 		t.Fatalf("got %+v %v", p, err)
 	}
