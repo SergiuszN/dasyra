@@ -2,11 +2,13 @@ package web
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -18,7 +20,8 @@ import (
 const (
 	maxPageBytes = 20_000_000
 	acceptHTML   = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
-	thinPage     = 500 // characters: a page with less text is likely built by JavaScript
+	silenceLimit = 12 * time.Second // some sites leave a bot without an answer instead of refusing it
+	thinPage     = 500              // characters: a page with less text is likely built by JavaScript
 )
 
 // Renderer opens a page in a real browser and returns its visible text and the address it ended up at.
@@ -36,7 +39,9 @@ type Pages struct {
 
 // NewPages reads only public addresses unless allowPrivate (tests against local servers).
 func NewPages(pdf tool.PDFText, browser Renderer, allowPrivate bool, log *slog.Logger) *Pages {
-	return &Pages{PDF: pdf, Browser: browser, Log: log, client: newClient(30*time.Second, allowPrivate, true)}
+	client := newClient(30*time.Second, allowPrivate, true)
+	client.Transport.(*http.Transport).ResponseHeaderTimeout = silenceLimit
+	return &Pages{PDF: pdf, Browser: browser, Log: log, client: client}
 }
 
 // Read opens the page in the browser when the site refused the plain request or sent almost no text.
@@ -54,6 +59,9 @@ func (p *Pages) Read(ctx context.Context, raw string) (tool.Page, error) {
 	text, address, renderErr := p.Browser.Render(ctx, u.String())
 	if renderErr != nil {
 		p.Log.Warn("Browser could not read the page", "url", raw, "error", renderErr)
+		if page.Text == "" {
+			err = fmt.Errorf("%w; in a browser: %w", cmp.Or(err, errEmpty), renderErr)
+		}
 		return page, err
 	}
 	if len(text) <= len(page.Text) {
@@ -63,8 +71,15 @@ func (p *Pages) Read(ctx context.Context, raw string) (tool.Page, error) {
 	return tool.Page{URL: address, Text: text}, nil
 }
 
-// refused tells a site that turned the request away from a page that does not exist.
+var errEmpty = errors.New("the page has no text")
+
+// refused tells a site that turned the request away, or never answered it, from a page that does not exist.
 func refused(err error) bool {
+	var network net.Error
+	var connecting *net.OpError
+	if errors.As(err, &network) && network.Timeout() {
+		return !errors.As(err, &connecting) || connecting.Op != "dial" // the browser would not connect either
+	}
 	var status *statusError
 	return errors.As(err, &status) && status.code != http.StatusNotFound && status.code != http.StatusGone
 }

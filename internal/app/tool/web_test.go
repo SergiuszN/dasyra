@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -141,6 +142,25 @@ func TestFetchJSONResults(t *testing.T) {
 	for _, c := range cases {
 		if got, _ := (tool.FetchJSON{API: c.api}).Run(ctx, session, tool.Args{"url": "https://x.pl", "jq": "."}); got != c.want {
 			t.Errorf("got %q, want %q", got, c.want)
+		}
+	}
+}
+
+type failing struct{ err error }
+
+func (f failing) Read(context.Context, string) (tool.Page, error) { return tool.Page{}, f.err }
+
+func TestWebFetchNamesTheReason(t *testing.T) {
+	silent := &url.Error{Op: "Get", URL: "https://x.pl", Err: context.DeadlineExceeded}
+	for want, err := range map[string]error{
+		"URL: the page has no text.":                                    nil,
+		"URL: HTTP 403.":                                                errors.New("HTTP 403"),
+		"URL: the site did not answer in time.":                         silent,
+		"URL: the site did not answer in time; in a browser: HTTP 403.": fmt.Errorf("%w; in a browser: HTTP 403", silent),
+	} {
+		got, _ := tool.WebFetch{Pages: failing{err}, Log: discard}.Run(ctx, session, tool.Args{"url": "https://x.pl"})
+		if !strings.Contains(got, want) {
+			t.Errorf("want %q in %q", want, got)
 		}
 	}
 }

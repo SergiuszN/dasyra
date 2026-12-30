@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"dasyra/internal/app/tool"
 )
 
 type fakeBrowser struct {
@@ -68,6 +70,23 @@ func TestBrowserIsAskedOnlyWhenThePlainPageIsNotEnough(t *testing.T) {
 		if page.Text != c.want || c.browser.calls != c.calls || (c.want == "") != (err != nil) {
 			t.Errorf("%s: got %q, %d calls, %v", c.path, page.Text, c.browser.calls, err)
 		}
+	}
+}
+
+func TestSilentSiteGoesToTheBrowser(t *testing.T) {
+	release := make(chan struct{})
+	site := serve(t, func(w http.ResponseWriter, r *http.Request) { <-release })
+	t.Cleanup(func() { close(release) }) // before the server closes
+	read := func(b *fakeBrowser) (tool.Page, error) {
+		p := NewPages(PDF{}, b, true, quiet)
+		p.client.Transport.(*http.Transport).ResponseHeaderTimeout = 50 * time.Millisecond
+		return p.Read(ctx, site)
+	}
+	if page, err := read(&fakeBrowser{text: "rendered"}); err != nil || page.Text != "rendered" {
+		t.Errorf("got %+v %v", page, err)
+	}
+	if _, err := read(&fakeBrowser{err: &statusError{403}}); err == nil || !strings.Contains(err.Error(), "in a browser: HTTP 403") {
+		t.Errorf("both reasons must be named: %v", err)
 	}
 }
 

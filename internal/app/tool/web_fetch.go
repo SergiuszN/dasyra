@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/url"
+	"strings"
 
 	"dasyra/internal/app/llm"
 )
@@ -31,21 +33,21 @@ func (t WebFetch) Spec() llm.Tool {
 }
 
 func (t WebFetch) Run(ctx context.Context, s *Session, a Args) (string, error) {
-	url := a.String("url")
-	if url == "" {
+	address := a.String("url")
+	if address == "" {
 		return "Error: URL is required to fetch web content.", nil
 	}
 
-	page, err := t.Pages.Read(ctx, url)
+	page, err := t.Pages.Read(ctx, address)
 	switch {
 	case errors.Is(err, ErrNotPublic):
 		return "Error: only public http(s) URLs are allowed.", nil
 	case page.Text == "" && page.Document:
 		return "Error: this PDF has no text layer (a scan or images), it can't be read.", nil
 	case page.Text == "":
-		t.Log.Error("Failed to fetch web content", "url", url, "error", err)
+		t.Log.Error("Failed to fetch web content", "url", address, "error", err)
 		// Luna kept retrying the same blocked shops and stats sites every day
-		return `Error: Unable to fetch content from the provided URL. The site likely blocks bots: do not retry it, try another source or a public API through fetch_json. If it is a source of a recurring task, note it in the "skill" memory of that task.`, nil
+		return "Error: Unable to fetch content from the provided URL: " + reason(err) + `. The site likely blocks bots: do not retry it, try another source or a public API through fetch_json. If it is a source of a recurring task, note it in the "skill" memory of that task.`, nil
 	}
 
 	// Raw pages never go to Dasyra, without a question the page gets summarized
@@ -58,9 +60,26 @@ func (t WebFetch) Run(ctx context.Context, s *Session, a Args) (string, error) {
 	}
 	answer, browse, careful := t.Reader.AnswerOrBrowse(ctx, page, question)
 	if browse {
-		if answer = t.Browsing.Do(ctx, s, url, question, careful); answer == "" {
+		if answer = t.Browsing.Do(ctx, s, address, question, careful); answer == "" {
 			answer = t.Reader.Answer(ctx, page.withAddress(), question, pageLimit, "page")
 		}
 	}
 	return answer, nil
+}
+
+// reason names what went wrong without the URL: left without it, the model made up an HTTP status for the user.
+func reason(err error) string {
+	if err == nil {
+		return "the page has no text"
+	}
+	text := err.Error()
+	var request *url.Error
+	if errors.As(err, &request) {
+		cause := request.Err.Error()
+		if request.Timeout() {
+			cause = "the site did not answer in time"
+		}
+		text = strings.Replace(text, request.Error(), cause, 1)
+	}
+	return text
 }
