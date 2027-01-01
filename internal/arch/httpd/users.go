@@ -42,6 +42,7 @@ type personRow struct {
 	Activity sqlite.Activity
 	CheckIns checkInState
 	Cost     float64
+	ListCost float64 // of the subscription calls, at the API's prices
 	Replies  int
 }
 
@@ -57,13 +58,13 @@ func (a *Admin) people(ctx context.Context, plan dom.CheckInPlan) (on, off []per
 	if err := firstErr(e0, e1, e2, e3); err != nil {
 		return nil, nil, err
 	}
-	cost := map[int64]float64{}
+	cost := map[int64]sqlite.Totals{}
 	for _, g := range costs {
-		cost[g.UserID] = g.Cost
+		cost[g.UserID] = g.Totals
 	}
 	for _, u := range users {
 		act := activity[u.ID]
-		row := personRow{User: u, Label: nameOr(u.Name), Activity: act, CheckIns: checkInsOf(u, act, plan, time.Now()), Cost: cost[u.ID], Replies: replies[u.ID]}
+		row := personRow{User: u, Label: nameOr(u.Name), Activity: act, CheckIns: checkInsOf(u, act, plan, time.Now()), Cost: cost[u.ID].Cost, ListCost: cost[u.ID].ListCost, Replies: replies[u.ID]}
 		if u.Disabled() {
 			off = append(off, row)
 		} else {

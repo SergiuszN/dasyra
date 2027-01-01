@@ -15,9 +15,11 @@ type Totals struct {
 	Cost                                                                            float64
 	PromptTokens, CachedTokens, CacheWriteTokens, CompletionTokens, ReasoningTokens int
 	AudioSeconds                                                                    float64
-	LastAt                                                                          string // server wall clock, "" without calls
-	Estimated                                                                       int    // calls priced from the panel's prices
-	Unpriced                                                                        int    // paid-looking calls with no cost at all: a price is missing
+	LastAt                                                                          string  // server wall clock, "" without calls
+	Estimated                                                                       int     // calls priced from the panel's prices
+	Unpriced                                                                        int     // paid-looking calls with no cost at all: a price is missing
+	ListCost                                                                        float64 // what the subscription calls would cost at the API's prices, not part of Cost
+	Subscription, Unlisted                                                          int     // calls covered by a subscription, and those of them without a price
 }
 
 // Group is the totals of one user, purpose, model or day.
@@ -30,10 +32,12 @@ type Group struct {
 const totalsColumns = `COUNT(*), COALESCE(SUM(cost), 0), COALESCE(SUM(prompt_tokens), 0), COALESCE(SUM(cached_tokens), 0),
 	COALESCE(SUM(cache_write_tokens), 0), COALESCE(SUM(completion_tokens), 0), COALESCE(SUM(reasoning_tokens), 0),
 	COALESCE(SUM(audio_seconds), 0), COALESCE(CAST(MAX(created_at) AS TEXT), ''), COALESCE(SUM(cost_estimated), 0),
-	COALESCE(SUM(cost = 0 AND cost_estimated = 0 AND subscription = 0 AND (prompt_tokens > 0 OR audio_seconds > 0)), 0)`
+	COALESCE(SUM(cost = 0 AND cost_estimated = 0 AND subscription = 0 AND (prompt_tokens > 0 OR audio_seconds > 0)), 0),
+	COALESCE(SUM(list_cost), 0), COALESCE(SUM(subscription), 0), COALESCE(SUM(subscription = 1 AND list_cost IS NULL), 0)`
 
 func (t *Totals) fields() []any {
-	return []any{&t.Calls, &t.Cost, &t.PromptTokens, &t.CachedTokens, &t.CacheWriteTokens, &t.CompletionTokens, &t.ReasoningTokens, &t.AudioSeconds, &t.LastAt, &t.Estimated, &t.Unpriced}
+	return []any{&t.Calls, &t.Cost, &t.PromptTokens, &t.CachedTokens, &t.CacheWriteTokens, &t.CompletionTokens, &t.ReasoningTokens, &t.AudioSeconds, &t.LastAt, &t.Estimated, &t.Unpriced,
+		&t.ListCost, &t.Subscription, &t.Unlisted}
 }
 
 // Filter narrows the calls down, zero fields don't.
@@ -45,9 +49,9 @@ type Filter struct {
 
 // Point is the calls of one group in one day ("2006-01-02") or hour ("2006-01-02 15") of server time.
 type Point struct {
-	At, Key       string // Key is the purpose, the model or the user id, "" when not split
-	Cost          float64
-	Calls, Tokens int
+	At, Key        string // Key is the purpose, the model or the user id, "" when not split
+	Cost, ListCost float64
+	Calls, Tokens  int
 }
 
 // Call is one AI call, its time in LastAt.
@@ -107,7 +111,7 @@ func (r Report) Series(ctx context.Context, by string, f Filter, hourly bool) ([
 	if hourly {
 		format += " %H"
 	}
-	rows, err := r.DB.QueryContext(ctx, "SELECT strftime('"+format+"', created_at) AS at, CAST("+groupColumn(by)+" AS TEXT) AS part, SUM(cost), COUNT(*), SUM(prompt_tokens + completion_tokens) FROM ai_usage WHERE "+
+	rows, err := r.DB.QueryContext(ctx, "SELECT strftime('"+format+"', created_at) AS at, CAST("+groupColumn(by)+" AS TEXT) AS part, SUM(cost), COALESCE(SUM(list_cost), 0), COUNT(*), SUM(prompt_tokens + completion_tokens) FROM ai_usage WHERE "+
 		where+" GROUP BY at, part ORDER BY at", args...)
 	if err != nil {
 		return nil, err
@@ -116,7 +120,7 @@ func (r Report) Series(ctx context.Context, by string, f Filter, hourly bool) ([
 	var points []Point
 	for rows.Next() {
 		var p Point
-		if err := rows.Scan(&p.At, &p.Key, &p.Cost, &p.Calls, &p.Tokens); err != nil {
+		if err := rows.Scan(&p.At, &p.Key, &p.Cost, &p.ListCost, &p.Calls, &p.Tokens); err != nil {
 			return nil, err
 		}
 		points = append(points, p)
@@ -124,12 +128,12 @@ func (r Report) Series(ctx context.Context, by string, f Filter, hourly bool) ([
 	return points, rows.Err()
 }
 
-// Calls lists single calls, the latest or the most expensive first; a negative limit is all of them.
+// Calls lists single calls, the latest or the most expensive first (a subscription call by what it would cost); a negative limit is all of them.
 func (r Report) Calls(ctx context.Context, f Filter, byCost bool, limit, offset int) ([]Call, error) {
 	where, args := r.where(f)
 	order := "created_at DESC, id DESC"
 	if byCost {
-		order = "cost DESC, id DESC"
+		order = "cost + COALESCE(list_cost, 0) DESC, id DESC"
 	}
 	rows, err := r.DB.QueryContext(ctx, "SELECT COALESCE(user_id, 0), "+userName+", purpose, model, "+totalsColumns+" FROM ai_usage WHERE "+where+
 		" GROUP BY id ORDER BY "+order+" LIMIT ? OFFSET ?", append(args, limit, offset)...)

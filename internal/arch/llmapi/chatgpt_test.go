@@ -71,6 +71,19 @@ func subscription(t *testing.T, a *dom.AIAccount, h http.HandlerFunc) (*Router, 
 		}}, store, usage
 }
 
+func TestChatGPTCallsWithAPriceKeepItApartFromTheCost(t *testing.T) {
+	r, _, usage := subscription(t, working(), func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, toolReply) })
+	s := r.Settings.(settings)
+	s.prices = []dom.AIPrice{{ProviderID: 1, Model: "gpt-6-luna", Input: 1e6, CacheRead: 1e5, CacheWrite: 2e6, Output: 1e7}}
+	r.Settings = s
+	if _, err := r.Chat(context.Background(), llm.Request{Model: llm.Dasyra}); err != nil {
+		t.Fatal(err)
+	}
+	if u := usage.records[0]; u.Cost != 0 || u.Estimated || u.ListCost == nil || *u.ListCost != 10+8+20+200 {
+		t.Fatalf("usage %+v", u)
+	}
+}
+
 func working() *dom.AIAccount {
 	return &dom.AIAccount{ProviderID: 1, AccessToken: "a1", RefreshToken: "r1", ClientID: "oaiapp_1", Subject: "user", Email: "alex@example.com", ExpiresAt: time.Now().Add(time.Hour)}
 }
@@ -84,7 +97,7 @@ data: {"type":"response.output_item.done","item":{"id":"msg_1","status":"complet
 
 data: {"type":"response.output_item.done","item":{"id":"fc_1","type":"function_call","call_id":"c1","namespace":"dasyra","name":"web_search","arguments":"{\"query\":\"x\"}"}}
 
-data: {"type":"response.completed","response":{"usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":80},"output_tokens":20,"output_tokens_details":{"reasoning_tokens":15}}}}
+data: {"type":"response.completed","response":{"usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":80,"cache_write_tokens":10},"output_tokens":20,"output_tokens_details":{"reasoning_tokens":15}}}}
 
 `
 
@@ -125,7 +138,7 @@ func TestChatGPTChatRefreshesARefusedTokenAndSendsItsItemsBack(t *testing.T) {
 	if refreshes != 1 || store.a.RefreshToken != "r2" || store.a.ClientID != "oaiapp_1" || time.Until(store.a.ExpiresAt) < 50*time.Minute {
 		t.Fatalf("%d refreshes, account %+v", refreshes, store.a)
 	}
-	if u := usage.records[0]; u.PromptTokens != 100 || u.CachedTokens != 80 || u.CompletionTokens != 20 || u.ReasoningTokens != 15 || !u.Subscription || u.Cost != 0 {
+	if u := usage.records[0]; u.PromptTokens != 100 || u.CachedTokens != 80 || u.CacheWriteTokens != 10 || u.CompletionTokens != 20 || u.ReasoningTokens != 15 || !u.Subscription || u.Cost != 0 || u.ListCost != nil {
 		t.Fatalf("usage %+v", u)
 	}
 	if body["model"] != "gpt-6-luna" || body["instructions"] != "persona" || body["store"] != false || body["stream"] != true || body["reasoning"].(map[string]any)["effort"] != "high" {

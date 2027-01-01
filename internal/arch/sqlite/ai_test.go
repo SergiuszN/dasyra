@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -57,6 +58,45 @@ func TestPricesAndEstimatedUsage(t *testing.T) {
 	must(t, ai.DeleteProvider(ctx, p.ID))
 	if prices, _ := ai.Prices(ctx); len(prices) != 0 {
 		t.Fatalf("prices of a deleted provider stay: %+v", prices)
+	}
+}
+
+func TestSubscriptionCallsAreCountedApartAndAlsoAfterwards(t *testing.T) {
+	db := openTest(t)
+	ai, log := AISettings{db}, UsageLog{db}
+	plan, other := &dom.AIProvider{Name: "My plan", Kind: dom.ProviderChatGPT}, &dom.AIProvider{Name: "Other", Kind: dom.ProviderOpenAI, BaseURL: "https://x"}
+	must(t, ai.SaveProvider(ctx, plan))
+	must(t, ai.SaveProvider(ctx, other))
+	u := dom.Usage{Purpose: "chat", Model: "gpt-6-luna", PromptTokens: 1000, CachedTokens: 600, CacheWriteTokens: 100, CompletionTokens: 50, Subscription: true}
+	must(t, log.Record(ctx, u))
+	must(t, log.Record(ctx, dom.Usage{Purpose: "chat", Model: "gpt-6-luna", PromptTokens: 1000, Cost: 0.5})) // the same model, paid
+	known := 0.25
+	counted := u
+	counted.ListCost = &known
+	must(t, log.Record(ctx, counted))
+
+	check := func(list float64, unlisted int) {
+		t.Helper()
+		got, err := Report{db}.Totals(ctx, Filter{})
+		if err != nil || math.Abs(got.ListCost-list) > 1e-9 || got.Unlisted != unlisted || got.Subscription != 2 || got.Cost != 0.5 || got.Estimated != 0 || got.Unpriced != 0 {
+			t.Fatalf("totals %+v %v, want %v", got, err, list)
+		}
+	}
+	check(known, 1)
+	price := dom.AIPrice{ProviderID: other.ID, Model: "gpt-6-luna", Input: 100, CacheRead: 10, CacheWrite: 125, Output: 400}
+	must(t, ai.SavePrice(ctx, price)) // not the subscription's price
+	check(known, 1)
+	price.ProviderID = plan.ID
+	must(t, ai.SavePrice(ctx, price))
+	check(known+price.Cost(u), 0)
+	price.Input = 1
+	must(t, ai.SavePrice(ctx, price)) // what is counted stays
+	price.Input = 100
+	check(known+price.Cost(u), 0)
+
+	calls, err := Report{db}.Calls(ctx, Filter{}, true, 3, 0)
+	if err != nil || calls[0].Cost != 0.5 || calls[1].ListCost != known {
+		t.Fatalf("most expensive first: %+v %v", calls, err)
 	}
 }
 

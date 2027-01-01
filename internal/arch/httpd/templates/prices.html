@@ -30,7 +30,7 @@
 <header class="head">
     <div>
         <h1>{{.Title}}</h1>
-        <p class="hint">US dollars per million tokens. Only for providers that don't report the cost, OpenRouter does it itself</p>
+        <p class="hint">US dollars per million tokens. Only for providers that don't report the cost, OpenRouter does it itself. For a subscription they show what its calls would have cost</p>
     </div>
 </header>
 {{template "flash" .}}
@@ -44,7 +44,7 @@
 {{if .Missing}}
 <section class="card" id="missing">
     <div class="top">
-        <div><h2>Waiting for a price</h2><p class="hint">Roles run on these models, until then their calls count as $0</p></div>
+        <div><h2>Waiting for a price</h2><p class="hint">Roles run on these models, until then their calls count as $0, or have no estimate on a subscription</p></div>
         <button class="btn small" type="submit" form="missing-form" formaction="/panel/prices/suggest">Fill in from OpenRouter</button>
     </div>
     <form id="missing-form" method="post" action="/panel/prices" data-track="{{if .Draft}}draft{{end}}" data-home="/panel/prices?{{$back}}">
@@ -168,6 +168,6 @@
 
 <details class="how">
     <summary>How prices are used</summary>
-    <p>A cost counted from them is marked with ≈. Cached tokens and cache writes are part of the input and have their own prices, an empty one is the same as the input. Reasoning uses the output price. 0 is a real zero, for your own Ollama say. Past calls are not recounted.</p>
+    <p>A cost counted from them is marked with ≈. Cached tokens and cache writes are part of the input and have their own prices, an empty one is the same as the input. Reasoning uses the output price. 0 is a real zero, for your own Ollama say. Past calls are not recounted, except subscription calls that had no price: they get their estimate as soon as the price is saved. That estimate is shown apart and is never part of the spend.</p>
 </details>
 {{template "end"}}{{end}}

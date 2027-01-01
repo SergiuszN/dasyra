@@ -73,7 +73,8 @@ type responsesTool struct {
 type responsesUsage struct {
 	InputTokens  int `json:"input_tokens"`
 	InputDetails struct {
-		CachedTokens int `json:"cached_tokens"`
+		CachedTokens     int `json:"cached_tokens"`
+		CacheWriteTokens int `json:"cache_write_tokens"`
 	} `json:"input_tokens_details"`
 	OutputTokens  int `json:"output_tokens"`
 	OutputDetails struct {
@@ -83,7 +84,7 @@ type responsesUsage struct {
 
 func (u responsesUsage) usage() usage {
 	out := usage{PromptTokens: u.InputTokens, CompletionTokens: u.OutputTokens}
-	out.PromptDetails.CachedTokens = u.InputDetails.CachedTokens
+	out.PromptDetails.CachedTokens, out.PromptDetails.CacheWriteTokens = u.InputDetails.CachedTokens, u.InputDetails.CacheWriteTokens
 	out.CompletionDetails.ReasoningTokens = u.OutputDetails.ReasoningTokens
 	return out
 }

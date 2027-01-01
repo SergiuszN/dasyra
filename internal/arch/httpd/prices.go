@@ -15,7 +15,7 @@ import (
 	"dasyra/internal/dom"
 )
 
-// The prices page: what models cost at providers that report no cost. Models roles run on that have no price yet
+// The prices page: what models cost at providers that report no cost, a subscription included. Models roles run on that have no price yet
 // come first, all together in one form; the saved prices are a list to search, edit and delete from.
 
 const pricesPerPage = 20
@@ -48,6 +48,7 @@ type priceRow struct {
 	Uses                                            []string // labels of the roles running on it
 	Audio                                           bool     // transcription, priced per minute
 	Saved                                           bool
+	Subscription                                    bool // nothing is paid by it, it shows what the calls would cost
 	Input, CacheRead, CacheWrite, Output, PerMinute string
 
 	Open          bool // its form is open
@@ -89,7 +90,7 @@ func priceRows(providers []dom.AIProvider, roles map[string]dom.AIRole, prices [
 		if i < 0 {
 			return nil
 		}
-		row := priceRow{ProviderID: providerID, Provider: providers[i].Name, Model: model}
+		row := priceRow{ProviderID: providerID, Provider: providers[i].Name, Model: model, Subscription: providers[i].Kind == dom.ProviderChatGPT}
 		if _, seen := at[row.Key()]; !seen {
 			at[row.Key()] = len(rows)
 			rows = append(rows, row)
@@ -114,9 +115,7 @@ func priceRows(providers []dom.AIProvider, roles map[string]dom.AIRole, prices [
 	return rows
 }
 
-func needsPrices(p dom.AIProvider) bool {
-	return p.Kind != dom.ProviderOpenRouter && p.Kind != dom.ProviderChatGPT // a subscription has no price per call
-}
+func needsPrices(p dom.AIProvider) bool { return p.Kind != dom.ProviderOpenRouter }
 
 // priceFilter is what the list is narrowed to. It travels in the address, and in the forms as "back", so saving
 // a price returns to the same place in the list.

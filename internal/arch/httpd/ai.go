@@ -85,6 +85,7 @@ type roleRow struct {
 	Routing          routingForm
 	NoEffort         bool    // transcription and embeddings have none
 	Cost             float64 // of the last 30 days
+	ListCost         float64 // the same of the subscription calls, at the API's prices
 	Calls            int
 }
 
@@ -216,7 +217,7 @@ func (a *Admin) showAI(w http.ResponseWriter, r *http.Request, sess *session, st
 		v.Providers = append(v.Providers, row)
 	}
 	for _, p := range priceRows(providers, roles, prices) {
-		if !p.Saved {
+		if !p.Saved && !p.Subscription {
 			v.Unpriced++
 		}
 	}
@@ -225,7 +226,7 @@ func (a *Admin) showAI(w http.ResponseWriter, r *http.Request, sess *session, st
 		for _, key := range g.Roles {
 			i := slices.IndexFunc(llm.Models, func(m llm.Model) bool { return m.Role == key })
 			info, cost := roleInfo[key], spent[purposeOf(key)]
-			group.Roles = append(group.Roles, roleRow{Key: key, Label: info[0], Hint: info[1], Default: llm.Models[i], Set: roles[key], Routing: formOfRouting(roles[key].Routing), Cost: cost.Cost, Calls: cost.Calls,
+			group.Roles = append(group.Roles, roleRow{Key: key, Label: info[0], Hint: info[1], Default: llm.Models[i], Set: roles[key], Routing: formOfRouting(roles[key].Routing), Cost: cost.Cost, ListCost: cost.ListCost, Calls: cost.Calls,
 				NoEffort: key == llm.RoleTranscription || key == llm.RoleEmbedding || key == llm.RoleCheckInGate})
 		}
 		v.Groups = append(v.Groups, group)

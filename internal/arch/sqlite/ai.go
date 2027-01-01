@@ -152,8 +152,25 @@ func (r AISettings) Price(ctx context.Context, providerID int64, model string) (
 	return &p, nil
 }
 
+// SavePrice also counts the past subscription calls of the model that had no price: no money was spent on them,
+// so nothing already reported changes.
 func (r AISettings) SavePrice(ctx context.Context, p dom.AIPrice) error {
-	_, err := r.DB.ExecContext(ctx, `INSERT INTO ai_prices (`+priceColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?)
+	return r.DB.tx(ctx, func(tx *sql.Tx) error {
+		if err := savePrice(ctx, tx, p); err != nil {
+			return err
+		}
+		// The same sum as AIPrice.Cost, a subscription has no audio
+		_, err := tx.ExecContext(ctx, `UPDATE ai_usage SET list_cost = (MAX(prompt_tokens - cached_tokens - cache_write_tokens, 0) * ?
+			+ cached_tokens * ? + cache_write_tokens * ? + completion_tokens * ?) / 1e6
+			WHERE subscription = 1 AND list_cost IS NULL AND model = ?
+			AND EXISTS (SELECT 1 FROM ai_providers WHERE id = ? AND kind = ?)`,
+			p.Input, p.CacheRead, p.CacheWrite, p.Output, p.Model, p.ProviderID, dom.ProviderChatGPT)
+		return err
+	})
+}
+
+func savePrice(ctx context.Context, tx *sql.Tx, p dom.AIPrice) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO ai_prices (`+priceColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (provider_id, model) DO UPDATE SET input = excluded.input, cache_read = excluded.cache_read,
 		cache_write = excluded.cache_write, output = excluded.output, per_minute = excluded.per_minute`,
 		p.ProviderID, p.Model, p.Input, p.CacheRead, p.CacheWrite, p.Output, p.PerMinute)

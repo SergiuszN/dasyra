@@ -1,6 +1,7 @@
 package httpd
 
 import (
+	"cmp"
 	"context"
 	"encoding/csv"
 	"fmt"
@@ -24,7 +25,27 @@ const callsPerPage = 20
 
 var periods = []option{{"1", "Today"}, {"7", "7 days"}, {"30", "30 days"}, {"month", "This month"}, {"all", "All time"}}
 
-var metrics = []option{{"cost", "Spend"}, {"calls", "Calls"}, {"tokens", "Tokens"}}
+var metrics = []option{{"cost", "Spend"}, {"list", "Subscription"}, {"calls", "Calls"}, {"tokens", "Tokens"}}
+
+// inMoney tells the metrics in dollars: the real spend and what subscription calls would cost at the API's prices.
+func inMoney(metric string) bool { return metric == "cost" || metric == "list" }
+
+// worth is the money of a group to rank and compare by: the spend, unless the subscription is looked at.
+func worth(metric string, t sqlite.Totals) float64 {
+	if metric == "list" {
+		return t.ListCost
+	}
+	return t.Cost
+}
+
+// grouped is Report.Grouped with the biggest by the metric first.
+func (a *Admin) grouped(ctx context.Context, metric, by string, f sqlite.Filter) ([]sqlite.Group, error) {
+	groups, err := a.Report.Grouped(ctx, by, f)
+	if metric == "list" {
+		slices.SortStableFunc(groups, func(a, b sqlite.Group) int { return cmp.Compare(b.ListCost, a.ListCost) })
+	}
+	return groups, err
+}
 
 var splits = []option{{"purpose", "By purpose"}, {"model", "By model"}, {"user", "By person"}, {"none", "Not split"}}
 
@@ -243,18 +264,26 @@ type statsView struct {
 	Breakdowns  []breakdown
 }
 
-func (v statsView) Metrics() []option { return metrics }
-func (v statsView) Splits() []option  { return splits }
+// Metrics leaves the subscription out when nothing here ran on one.
+func (v statsView) Metrics() []option {
+	if v.Totals.Subscription > 0 || v.Query.Metric == "list" {
+		return metrics
+	}
+	return slices.DeleteFunc(slices.Clone(metrics), func(o option) bool { return o.Value == "list" })
+}
+
+func (v statsView) Splits() []option { return splits }
 
 type breakdown struct {
 	Dim, Heading string
 	Rows         []breakdownRow
-	Total        float64
 }
 
 type breakdownRow struct {
 	sqlite.Group
 	Label   string
+	Worth   string
+	Share   string
 	Bar     string // percent of the most expensive one
 	Slot    int    // its color on the chart, 0 when it has none
 	Change  string
@@ -332,7 +361,7 @@ func (a *Admin) stats(ctx context.Context, q statsQuery) (statsView, error) {
 	slots := map[string]int{}
 	var legend []legendItem
 	if dim != "none" {
-		groups, err := a.Report.Grouped(ctx, dim, sqlite.Filter{From: s.from, To: s.to})
+		groups, err := a.grouped(ctx, q.Metric, dim, sqlite.Filter{From: s.from, To: s.to})
 		if err != nil {
 			return v, err
 		}
@@ -353,7 +382,7 @@ func (a *Admin) stats(ctx context.Context, q statsQuery) (statsView, error) {
 		if d.chosen != "" {
 			continue // one row of 100% says nothing
 		}
-		groups, err := a.Report.Grouped(ctx, d.dim, filter)
+		groups, err := a.grouped(ctx, q.Metric, d.dim, filter)
 		if err != nil {
 			return v, err
 		}
@@ -364,26 +393,33 @@ func (a *Admin) stats(ctx context.Context, q statsQuery) (statsView, error) {
 				return v, err
 			}
 			for _, g := range old {
-				before[groupKey(d.dim, g)] = g.Cost
+				before[groupKey(d.dim, g)] = worth(q.Metric, g.Totals)
 			}
 		}
 		b := breakdown{Dim: d.dim, Heading: d.heading}
+		total := worth(q.Metric, v.Totals)
 		for _, g := range groups {
-			key := groupKey(d.dim, g)
-			row := breakdownRow{Group: g, Label: groupLabel(d.dim, g), Bar: barOf(g.Cost, groups[0].Cost), Link: q.With(d.dim, key)}
+			key, cost := groupKey(d.dim, g), worth(q.Metric, g.Totals)
+			row := breakdownRow{Group: g, Label: groupLabel(d.dim, g), Worth: money(cost), Share: percent(cost, total), Bar: barOf(cost, worth(q.Metric, groups[0].Totals)), Link: q.With(d.dim, key)}
+			switch {
+			case q.Metric == "list" && g.Subscription == g.Unlisted:
+				row.Worth = "—" // not on the subscription or without a price
+			case q.Metric == "list" || g.Estimated > 0:
+				row.Worth = "≈" + row.Worth
+			}
 			if d.dim == dim {
 				row.Slot = slots[key]
 			}
 			if s.comparable {
-				row.Change = change(g.Cost, before[key])
-				if before[key] == 0 && g.Cost > 0 {
+				row.Change = change(cost, before[key])
+				if before[key] == 0 && cost > 0 {
 					row.Change = "new"
 				}
 			}
 			if n := replies[g.UserID]; d.dim == "user" && v.ShowReplies && n > 0 {
-				row.Replies = count(n, "reply") + ", " + money(g.Cost/float64(n)) + " each"
+				row.Replies = count(n, "reply") + ", " + money(cost/float64(n)) + " each"
 			}
-			b.Rows, b.Total = append(b.Rows, row), b.Total+g.Cost
+			b.Rows = append(b.Rows, row)
 		}
 		v.Breakdowns = append(v.Breakdowns, b)
 	}
@@ -509,6 +545,8 @@ func chartOf(q statsQuery, s span, points []sqlite.Point, slots map[string]int, 
 		}
 		v := p.Cost
 		switch q.Metric {
+		case "list":
+			v = p.ListCost
 		case "calls":
 			v = float64(p.Calls)
 		case "tokens":
@@ -526,7 +564,7 @@ func chartOf(q statsQuery, s span, points []sqlite.Point, slots map[string]int, 
 
 	most := slices.Max(totals)
 	step := scaleStep(most)
-	if q.Metric != "cost" {
+	if !inMoney(q.Metric) {
 		step = math.Max(1, step)
 	}
 	top := step * math.Max(1, math.Ceil(most/step-1e-9))
@@ -562,6 +600,8 @@ func metricText(metric string, v float64) string {
 		return count(int(v), "call")
 	case "tokens":
 		return tokens(int(v)) + " tokens"
+	case "list":
+		return "≈" + money(v)
 	}
 	return money(v)
 }
@@ -587,7 +627,7 @@ func axisLabel(metric string, v, step float64) string {
 		}
 		return strconv.FormatFloat(math.Round(v/100)/10, 'f', -1, 64) + "k"
 	}
-	if metric != "cost" {
+	if !inMoney(metric) {
 		return fixed(v, 0)
 	}
 	decimals := 0
@@ -697,11 +737,15 @@ func (a *Admin) usageCSV(w http.ResponseWriter, r *http.Request, _ *session) {
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="dasyra-usage-`+time.Now().Format(time.DateOnly)+`.csv"`)
 	out := csv.NewWriter(w)
-	_ = out.Write([]string{"time", "user_id", "person", "purpose", "model", "input_tokens", "cached_tokens", "cache_write_tokens", "output_tokens", "reasoning_tokens", "audio_seconds", "cost_usd", "estimated"})
+	_ = out.Write([]string{"time", "user_id", "person", "purpose", "model", "input_tokens", "cached_tokens", "cache_write_tokens", "output_tokens", "reasoning_tokens", "audio_seconds", "cost_usd", "estimated", "subscription", "list_cost_usd"})
 	n := strconv.Itoa
 	for _, c := range calls {
+		list := "" // empty also when the model has no price
+		if c.Subscription > c.Unlisted {
+			list = strconv.FormatFloat(c.ListCost, 'f', -1, 64)
+		}
 		_ = out.Write([]string{c.LastAt, strconv.FormatInt(c.UserID, 10), plainCell(c.Name), plainCell(c.Purpose), plainCell(c.Model), n(c.PromptTokens), n(c.CachedTokens), n(c.CacheWriteTokens),
-			n(c.CompletionTokens), n(c.ReasoningTokens), strconv.FormatFloat(c.AudioSeconds, 'f', -1, 64), strconv.FormatFloat(c.Cost, 'f', -1, 64), strconv.FormatBool(c.Estimated > 0)})
+			n(c.CompletionTokens), n(c.ReasoningTokens), strconv.FormatFloat(c.AudioSeconds, 'f', -1, 64), strconv.FormatFloat(c.Cost, 'f', -1, 64), strconv.FormatBool(c.Estimated > 0), strconv.FormatBool(c.Subscription > 0), list})
 	}
 	out.Flush()
 }

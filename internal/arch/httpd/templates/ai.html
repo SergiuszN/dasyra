@@ -140,7 +140,7 @@
                     </select>
                 </label>
                 {{end}}
-                <div class="cost">{{if $r.Calls}}{{money $r.Cost}}<span class="hint">{{count $r.Calls "call"}}</span>{{else}}<span class="muted">—</span>{{end}}</div>
+                <div class="cost">{{if $r.Calls}}{{money $r.Cost}}{{if gt $r.ListCost 0.0}}<span class="hint" title="On the subscription, at API prices">(≈{{money $r.ListCost}})</span>{{end}}<span class="hint">{{count $r.Calls "call"}}</span>{{else}}<span class="muted">—</span>{{end}}</div>
                 <button class="btn small quiet" type="button" data-reset title="Back to the default">Reset</button>
                 {{if not $r.NoEffort}}{{template "routing" $r}}{{end}}
             </div>
@@ -235,7 +235,7 @@
         <summary>Types, model names and keys</summary>
         <p>OpenAI-compatible is any API in the OpenAI <code>/chat/completions</code> format, also Groq, vLLM and LiteLLM. Only standard fields are sent to it.</p>
         <p>Anthropic takes a key from console.anthropic.com and its own model names: <code>claude-haiku-5-5</code>, not <code>anthropic/claude-haiku-5.5</code>.</p>
-        <p>ChatGPT subscription has no key: add it, press Connect ChatGPT and follow the two steps. Check then lists its models. Calls cost nothing but use up the limits of the plan, shared with ChatGPT and Codex. At the limit the roles on it stop answering until it resets.</p>
+        <p>ChatGPT subscription has no key: add it, press Connect ChatGPT and follow the two steps. Check then lists its models. Calls cost nothing but use up the limits of the plan, shared with ChatGPT and Codex. At the limit the roles on it stop answering until it resets. With a <a href="/panel/prices">price</a> set, the statistics show what the calls would have cost through the API.</p>
         <p>OpenAI-compatible and Anthropic do not report the cost, it is counted from the <a href="/panel/prices">prices</a> you set. Keys and logins are stored in the database and its backups and never shown.</p>
     </details>
 </section>

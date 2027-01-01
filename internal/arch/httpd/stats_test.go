@@ -113,8 +113,14 @@ func TestOverviewFiltersAndDownloads(t *testing.T) {
 	if _, body := get(t, c, s.URL+"/panel?from=2020-01-01&to=2020-01-05"); !strings.Contains(body, "No calls here") {
 		t.Fatal("before the accounting")
 	}
+	if _, body := get(t, c, s.URL+"/panel"); strings.Contains(body, "subscription</dt>") || strings.Contains(body, "metric=list") {
+		t.Fatal("no subscription calls, nothing about them")
+	}
+	if status, body := get(t, c, s.URL+"/panel?metric=list"); status != http.StatusOK || !strings.Contains(body, "Subscription by ") {
+		t.Fatalf("the subscription on the chart: %d", status)
+	}
 	_, body := get(t, c, s.URL+"/panel/usage.csv?user=1")
-	if lines := strings.Split(strings.TrimSpace(body), "\n"); len(lines) != 2 || !strings.Contains(lines[1], ",1,Alex,chat,anthropic/claude-haiku-5.5,12000,9000,0,300,0,0,0.0123,false") {
+	if lines := strings.Split(strings.TrimSpace(body), "\n"); len(lines) != 2 || !strings.Contains(lines[1], ",1,Alex,chat,anthropic/claude-haiku-5.5,12000,9000,0,300,0,0,0.0123,false,false,") {
 		t.Fatalf("csv: %s", body)
 	}
 	if plainCell("=1+1") != "'=1+1" || plainCell("Alex") != "Alex" {

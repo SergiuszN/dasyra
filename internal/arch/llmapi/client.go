@@ -124,17 +124,22 @@ func (c *Client) post(ctx context.Context, url, contentType string, body io.Read
 }
 
 // record stores the call in the cost accounting: it must never break a reply. A cost the provider did not report
-// is counted from the model's price, when one is set.
+// is counted from the model's price, when one is set. For a subscription that is only what the call would have cost.
 func (c *Client) record(ctx context.Context, model string, u usage) {
 	payer := llm.PayerOf(ctx)
 	rec := u.record(model, payer)
 	rec.Subscription = c.Kind == dom.ProviderChatGPT
-	if rec.Cost == 0 && !rec.Subscription && c.Prices != nil && c.ProviderID > 0 {
+	if rec.Cost == 0 && c.Prices != nil && c.ProviderID > 0 {
 		price, err := c.Prices.Price(ctx, c.ProviderID, model)
 		if err != nil {
 			c.Log.Error("Failed to read the model price", "model", model, "error", err)
 		}
-		if price != nil {
+		switch {
+		case price == nil:
+		case rec.Subscription:
+			list := price.Cost(rec)
+			rec.ListCost = &list
+		default:
 			rec.Cost, rec.Estimated = price.Cost(rec), true
 		}
 	}

@@ -152,8 +152,9 @@ type Usage struct {
 	ReasoningTokens  int
 	AudioSeconds     float64
 	Cost             float64
-	Subscription     bool // covered by a subscription, so no cost is right
-	Estimated        bool // Cost counted from a price set in the panel, the provider did not report it
+	Subscription     bool     // covered by a subscription, so no cost is right
+	ListCost         *float64 // what a subscription call would cost at the API's prices, nil without a price
+	Estimated        bool     // Cost counted from a price set in the panel, the provider did not report it
 }
 
 // AISettings are the providers and the per-role models set in the admin panel, global like UsageLog.

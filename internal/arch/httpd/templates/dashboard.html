@@ -68,7 +68,7 @@
                     <td data-l="Input" class="extra">{{if gt .AudioSeconds 0.0}}{{minutes .AudioSeconds}}{{else}}{{tokens .PromptTokens}}{{end}}</td>
                     <td data-l="Cached" class="extra">{{percent (float .CachedTokens) (float .PromptTokens)}}</td>
                     <td data-l="Output" class="extra">{{tokens .CompletionTokens}}</td>
-                    <td data-l="Cost">{{if gt .Unpriced 0}}<span class="muted">no price</span>{{else}}{{if gt .Estimated 0}}≈{{end}}{{money .Cost}}{{end}}</td>
+                    <td data-l="Cost">{{if gt .Unpriced 0}}<span class="muted">no price</span>{{else if gt .Subscription 0}}<span class="muted" title="On the subscription, at API prices">{{if gt .Unlisted 0}}subscription{{else}}(≈{{money .ListCost}}){{end}}</span>{{else}}{{if gt .Estimated 0}}≈{{end}}{{money .Cost}}{{end}}</td>
                 </tr>
             {{end}}
             </tbody>
@@ -85,6 +85,6 @@
 </section>
 <details class="how">
     <summary>How the spend is counted</summary>
-    <p>OpenRouter reports the cost of every call itself. For other providers it is counted from the prices on the <a href="/panel/prices">Prices page</a> and marked with ≈, without a price it is $0. The cost of a reply includes everything around it: check-ins, digests, search, reflection. A period still going on is compared with the one before up to the same moment. Times are server time.{{with .TrackedSince}} Tracked since {{.}}.{{end}}</p>
+    <p>OpenRouter reports the cost of every call itself. For other providers it is counted from the prices on the <a href="/panel/prices">Prices page</a> and marked with ≈, without a price it is $0. Calls on a ChatGPT subscription cost nothing: what they would have cost at the API prices is shown apart, in brackets in the list, and is never part of the spend. The cost of a reply includes everything around it: check-ins, digests, search, reflection. A period still going on is compared with the one before up to the same moment. Times are server time.{{with .TrackedSince}} Tracked since {{.}}.{{end}}</p>
 </details>
 {{template "end"}}{{end}}

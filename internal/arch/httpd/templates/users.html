@@ -13,7 +13,7 @@
                     <td data-l="Last wrote" class="l">{{ago .Activity.WroteAt}}</td>
                     <td data-l="Check-ins" class="l wrap">{{.CheckIns.Label}}{{with .CheckIns.Why}}<span class="hint">{{.}}</span>{{end}}</td>
                     <td data-l="Replies, 30 days">{{num .Replies}}</td>
-                    <td data-l="Spend, 30 days">{{money .Cost}} <span class="muted">{{percent .Cost $.Total}}</span></td>
+                    <td data-l="Spend, 30 days">{{money .Cost}} <span class="muted">{{percent .Cost $.Total}}</span>{{if gt .ListCost 0.0}}<span class="hint">≈{{money .ListCost}} on subscription</span>{{end}}</td>
                     <td class="full">{{if .Owner}}<span class="muted">owner</span>{{else}}{{template "access" (access . $.CSRF "list")}}{{end}}</td>
                 </tr>
             {{end}}

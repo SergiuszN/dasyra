@@ -71,6 +71,13 @@
         <dd class="value">{{if gt $t.Estimated 0}}≈{{end}}{{money $t.Cost}}</dd>
         <dd class="sub">{{with .Before}}{{.}}{{else}}{{count $t.Calls "call"}}{{end}}</dd>
     </div>
+    {{if gt $t.Subscription 0}}
+    <div class="stat">
+        <dt>On subscription</dt>
+        <dd class="value">{{if eq $t.Unlisted $t.Subscription}}—{{else}}≈{{money $t.ListCost}}{{end}}</dd>
+        <dd class="sub">{{if gt $t.Unlisted 0}}<a href="/panel/prices">no price</a> for {{count $t.Unlisted "call"}}{{else}}at API prices, not paid{{end}}</dd>
+    </div>
+    {{end}}
     {{if .PerDay}}
     <div class="stat">
         <dt>Per day</dt>
@@ -141,7 +148,7 @@
 
 {{define "breakdowns"}}
 <div class="cards">
-    {{range .Breakdowns}}{{$total := .Total}}
+    {{range .Breakdowns}}
     <section class="card">
         <div class="top"><h2>{{.Heading}}</h2></div>
         {{if not .Rows}}
@@ -153,10 +160,10 @@
                     <a href="{{.Link}}" title="Show only this">
                         <div class="line">
                             <span>{{.Label}}</span>
-                            <span>{{if gt .Estimated 0}}≈{{end}}{{money .Cost}} <span class="muted">{{percent .Cost $total}}</span></span>
+                            <span>{{.Worth}} <span class="muted">{{.Share}}</span></span>
                         </div>
                         <div class="track"><i{{if .Slot}} class="c{{.Slot}}"{{end}} style="width: {{.Bar}}%"></i></div>
-                        <div class="line hint"><span>{{if .Replies}}{{.Replies}}{{else}}{{count .Calls "call"}} · {{if gt .AudioSeconds 0.0}}{{minutes .AudioSeconds}}{{else}}{{tokens .PromptTokens}} in · {{tokens .CompletionTokens}} out{{end}}{{end}}{{if gt .Unpriced 0}} · no price set{{end}}</span><span>{{.Change}}</span></div>
+                        <div class="line hint"><span>{{if .Replies}}{{.Replies}}{{else}}{{count .Calls "call"}} · {{if gt .AudioSeconds 0.0}}{{minutes .AudioSeconds}}{{else}}{{tokens .PromptTokens}} in · {{tokens .CompletionTokens}} out{{end}}{{end}}{{if gt .Unpriced 0}} · no price set{{end}}{{if and (gt .ListCost 0.0) (ne $.Query.Metric "list")}} · ≈{{money .ListCost}} on subscription{{end}}</span><span>{{.Change}}</span></div>
                     </a>
                 </li>
                 {{end}}

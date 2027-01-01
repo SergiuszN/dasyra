@@ -205,6 +205,11 @@ func TestChatGPTProviderLogsInWithAnAddressAndNeedsNoPrice(t *testing.T) {
 	if _, body := post(t, c, s.URL+"/panel/ai/roles", roles); !strings.Contains(body, "Roles saved") || strings.Contains(body, "No price for") {
 		t.Fatal("a subscription needs no price")
 	}
+
+	// It may have one, to show what the calls would cost
+	if _, body := get(t, c, s.URL+"/panel/prices"); !strings.Contains(body, "My plan · Chat") || !strings.Contains(body, "Waiting for a price") {
+		t.Fatalf("the model is offered a price: %s", body)
+	}
 }
 
 func TestOpenRouterRoleRouting(t *testing.T) {

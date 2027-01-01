@@ -23,7 +23,7 @@
 html { scroll-padding-top: 24px; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/20px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-text-size-adjust: 100%; }
 a { color: inherit; text-decoration: none; }
-p a, .hint a, a.more { color: var(--accent); }
+p a, .hint a, .stat .sub a, a.more { color: var(--accent); }
 p a:hover, .hint a:hover, a.more:hover { text-decoration: underline; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 h1, h2, h3, p, dl, dd, ul { margin: 0; padding: 0; }
