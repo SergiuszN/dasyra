@@ -34,7 +34,8 @@ type UsageReport interface {
 type ChatGPT interface {
 	Account(ctx context.Context, providerID int64) (*dom.AIAccount, error) // nil when not logged in
 	StartLogin(ctx context.Context, providerID int64) error
-	Login(providerID int64) *dom.AILogin // in progress or failed, nil when none
+	FinishLogin(ctx context.Context, providerID int64, address string) error // the address the browser ended up at
+	Login(providerID int64) *dom.AILogin                                     // in progress or failed, nil when none
 	CancelLogin(providerID int64)
 	Models(ctx context.Context, providerID int64) ([]string, error)
 }
@@ -96,6 +97,7 @@ func (a *Admin) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /panel/ai/providers/check", a.guard(a.checkProvider))
 	mux.HandleFunc("POST /panel/ai/providers/delete", a.guard(a.deleteProvider))
 	mux.HandleFunc("POST /panel/ai/providers/login", a.guard(a.startChatGPTLogin))
+	mux.HandleFunc("POST /panel/ai/providers/login/finish", a.guard(a.finishChatGPTLogin))
 	mux.HandleFunc("POST /panel/ai/providers/login/cancel", a.guard(a.cancelChatGPTLogin))
 	mux.HandleFunc("POST /panel/ai/roles", a.guard(a.saveRoles))
 	mux.HandleFunc("GET /panel/prices", a.guard(a.pricesPage))

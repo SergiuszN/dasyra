@@ -21,18 +21,19 @@
 {{define "chatgpt"}}
 <div class="account">
     {{if .Waiting}}
-    <div data-waiting>
-        <p>Open <a href="{{.Login.URL}}" target="_blank" rel="noopener">{{.Login.URL}}</a>, log in to ChatGPT and enter the code</p>
-        <p class="code">{{.Login.Code}}</p>
-        <p class="hint">Waiting until {{clock .Login.Until}}. Reload the page when done if it does not change by itself</p>
-    </div>
+    <p>1. <a href="{{.Login.URL}}" target="_blank" rel="noopener noreferrer">Open ChatGPT</a> and agree to let Dasyra use your plan</p>
+    <p>2. The browser then opens an address starting with <code>http://127.0.0.1:1455</code> and says it cannot be reached. That is right: copy the whole address and paste it here</p>
+    <label class="field">Address
+        <input name="address" type="text" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:1455/auth/callback?code=...">
+    </label>
+    <p class="hint">Works until {{clock .Login.Until}}</p>
+    <button class="btn small primary" type="submit" formaction="/panel/ai/providers/login/finish" formnovalidate>Finish the login</button>
     <button class="btn small" type="submit" formaction="/panel/ai/providers/login/cancel" formnovalidate>Cancel the login</button>
     {{else}}
     {{with .Login}}<p class="hint">The login failed: {{.Error}}</p>{{end}}
     {{with .Account}}
-    <p>{{if .Revoked}}The login has expired: {{end}}{{.Email}}{{with .Plan}} ({{.}}){{end}}</p>
-    {{range .Limits}}<p class="hint">{{limit .}}</p>{{end}}
-    {{if .Limits}}<p class="hint">As of {{ago .LimitsAt}}</p>{{end}}
+    <p>{{if .Revoked}}The login has expired: {{end}}{{.Email}}</p>
+    <p class="hint">Limits and access: <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener">ChatGPT settings</a></p>
     {{end}}
     <button class="btn small{{if not .Working}} primary{{end}}" type="submit" formaction="/panel/ai/providers/login" formnovalidate>{{if .Account}}Log in again{{else}}Connect ChatGPT{{end}}</button>
     {{end}}
@@ -234,7 +235,7 @@
         <summary>Types, model names and keys</summary>
         <p>OpenAI-compatible is any API in the OpenAI <code>/chat/completions</code> format, also Groq, vLLM and LiteLLM. Only standard fields are sent to it.</p>
         <p>Anthropic takes a key from console.anthropic.com and its own model names: <code>claude-haiku-5-5</code>, not <code>anthropic/claude-haiku-5.5</code>.</p>
-        <p>ChatGPT subscription has no key: add it, press Connect ChatGPT and enter the code. Check then lists its models. Calls cost nothing but use up the limits of the plan, shared with ChatGPT and Codex. At the limit the roles on it stop answering until it resets.</p>
+        <p>ChatGPT subscription has no key: add it, press Connect ChatGPT and follow the two steps. Check then lists its models. Calls cost nothing but use up the limits of the plan, shared with ChatGPT and Codex. At the limit the roles on it stop answering until it resets.</p>
         <p>OpenAI-compatible and Anthropic do not report the cost, it is counted from the <a href="/panel/prices">prices</a> you set. Keys and logins are stored in the database and its backups and never shown.</p>
     </details>
 </section>

@@ -34,28 +34,20 @@ func (p AIProvider) MaskedKey() string {
 // AIAccount is the ChatGPT login of a provider of the ChatGPT kind.
 type AIAccount struct {
 	ProviderID   int64
+	ClientID     string // issued at the first login, every later one and every refresh uses it
+	Subject      string // who logged in, as OpenAI names them
+	Email        string
 	AccessToken  string
-	RefreshToken string // a new one comes with every refresh, the old one stops working
-	AccountID    string
-	Email, Plan  string
+	RefreshToken string    // a new one comes with every refresh, the old one stops working
 	ExpiresAt    time.Time // of the access token
 	Revoked      string    // why only a new login helps, empty while the login works
-	Limits       []AILimit // as of the last call
-	LimitsAt     time.Time
 }
 
-// AILimit is one usage window of a subscription.
-type AILimit struct {
-	Minutes     int
-	UsedPercent float64
-	ResetsAt    time.Time
-}
-
-// AILogin is a login in progress: the user opens URL and types in Code.
+// AILogin is a login in progress: the user opens URL, agrees and brings back the address the browser ends up at.
 type AILogin struct {
-	URL, Code string
-	Until     time.Time
-	Error     string // it failed, nothing is waiting any more
+	URL   string
+	Until time.Time
+	Error string // it failed, nothing is waiting any more
 }
 
 // AIRole is what one role (Dasyra, reflection, web search...) runs on. ProviderID 0 is OpenRouter with the key

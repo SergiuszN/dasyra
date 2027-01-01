@@ -2,14 +2,20 @@ package llmapi
 
 import (
 	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -46,16 +52,7 @@ func (s *accounts) ClaimRefresh(context.Context, dom.AIAccount, time.Time) (bool
 func (s *accounts) SaveRefresh(ctx context.Context, a dom.AIAccount, _ string) error {
 	return s.SaveLogin(ctx, a)
 }
-func (s *accounts) SaveLimits(_ context.Context, _ int64, limits []dom.AILimit) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.a.Limits = limits
-	return nil
-}
-
-func jwt(claims string) string {
-	return "h." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".s"
-}
+func (s *accounts) Host(context.Context) (string, error) { return "urn:uuid:host", nil }
 
 // subscription is a ChatGPT whose backend and login server are both the handler.
 func subscription(t *testing.T, a *dom.AIAccount, h http.HandlerFunc) (*Router, *accounts, *usageLog) {
@@ -75,7 +72,7 @@ func subscription(t *testing.T, a *dom.AIAccount, h http.HandlerFunc) (*Router, 
 }
 
 func working() *dom.AIAccount {
-	return &dom.AIAccount{ProviderID: 1, AccessToken: "a1", RefreshToken: "r1", AccountID: "acc", ExpiresAt: time.Now().Add(time.Hour)}
+	return &dom.AIAccount{ProviderID: 1, AccessToken: "a1", RefreshToken: "r1", ClientID: "oaiapp_1", Subject: "user", Email: "alex@example.com", ExpiresAt: time.Now().Add(time.Hour)}
 }
 
 const toolReply = `event: response.output_item.done
@@ -85,7 +82,7 @@ data: {"type":"response.output_item.done","item":{"id":"rs_1","type":"reasoning"
 
 data: {"type":"response.output_item.done","item":{"id":"msg_1","status":"completed","type":"message","role":"assistant","content":[{"type":"output_text","text":"Let me look."}]}}
 
-data: {"type":"response.output_item.done","item":{"id":"fc_1","type":"function_call","call_id":"c1","name":"web_search","arguments":"{\"query\":\"x\"}"}}
+data: {"type":"response.output_item.done","item":{"id":"fc_1","type":"function_call","call_id":"c1","namespace":"dasyra","name":"web_search","arguments":"{\"query\":\"x\"}"}}
 
 data: {"type":"response.completed","response":{"usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":80},"output_tokens":20,"output_tokens_details":{"reasoning_tokens":15}}}}
 
@@ -96,26 +93,24 @@ func TestChatGPTChatRefreshesARefusedTokenAndSendsItsItemsBack(t *testing.T) {
 	refreshes := 0
 	r, store, usage := subscription(t, working(), func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		if r.URL.Path == "/oauth/token" {
+		if r.URL.Path == "/api/accounts/oauth/token" {
 			refreshes++
-			if !strings.Contains(string(raw), `"refresh_token":"r1"`) {
+			form, _ := url.ParseQuery(string(raw))
+			if form.Get("refresh_token") != "r1" || form.Get("client_id") != "oaiapp_1" || form.Get("resource") != chatGPTURL {
 				t.Errorf("refresh %s", raw)
 			}
-			fmt.Fprintf(w, `{"access_token":%q,"refresh_token":"r2"}`, jwt(`{"exp":4000000000}`))
+			_, _ = io.WriteString(w, `{"access_token":"a2","refresh_token":"r2","expires_in":3600}`)
 			return
 		}
 		if r.Header.Get("Authorization") == "Bearer a1" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		if r.URL.Path != "/responses" || r.Header.Get("ChatGPT-Account-Id") != "acc" || r.Header.Get("session_id") != "dasyra-7-chat" {
+		if r.URL.Path != "/responses" || r.Header.Get("Authorization") != "Bearer a2" || r.Header.Get("session_id") != "dasyra-7-chat" {
 			t.Errorf("request %s %v", r.URL.Path, r.Header)
 		}
 		body = nil
 		_ = json.Unmarshal(raw, &body)
-		w.Header().Set("x-codex-primary-used-percent", "12.5")
-		w.Header().Set("x-codex-primary-window-minutes", "300")
-		w.Header().Set("x-codex-primary-reset-at", "4000000000")
 		_, _ = io.WriteString(w, toolReply)
 	})
 	ctx := llm.For(context.Background(), 7, llm.PurposeChat)
@@ -127,7 +122,7 @@ func TestChatGPTChatRefreshesARefusedTokenAndSendsItsItemsBack(t *testing.T) {
 	if err != nil || m.Text != "Let me look." || len(m.ToolCalls) != 1 || m.ToolCalls[0].ID != "c1" || m.ToolCalls[0].Arguments != `{"query":"x"}` {
 		t.Fatalf("reply %+v %v", m, err)
 	}
-	if refreshes != 1 || store.a.RefreshToken != "r2" || store.a.AccountID != "acc" || store.a.Limits[0].UsedPercent != 12.5 || store.a.Limits[0].Minutes != 300 {
+	if refreshes != 1 || store.a.RefreshToken != "r2" || store.a.ClientID != "oaiapp_1" || time.Until(store.a.ExpiresAt) < 50*time.Minute {
 		t.Fatalf("%d refreshes, account %+v", refreshes, store.a)
 	}
 	if u := usage.records[0]; u.PromptTokens != 100 || u.CachedTokens != 80 || u.CompletionTokens != 20 || u.ReasoningTokens != 15 || !u.Subscription || u.Cost != 0 {
@@ -136,7 +131,11 @@ func TestChatGPTChatRefreshesARefusedTokenAndSendsItsItemsBack(t *testing.T) {
 	if body["model"] != "gpt-6-luna" || body["instructions"] != "persona" || body["store"] != false || body["stream"] != true || body["reasoning"].(map[string]any)["effort"] != "high" {
 		t.Fatalf("request %v", body)
 	}
-	if tool := body["tools"].([]any)[0].(map[string]any); tool["type"] != "function" || tool["name"] != "web_search" || tool["strict"] != false || tool["parameters"] == nil {
+	group := body["tools"].([]any)[0].(map[string]any)
+	if group["type"] != "namespace" || group["name"] != "dasyra" {
+		t.Fatalf("tools %v", group)
+	}
+	if tool := group["tools"].([]any)[0].(map[string]any); tool["type"] != "function" || tool["name"] != "web_search" || tool["strict"] != false || tool["parameters"] == nil {
 		t.Fatalf("tool %v", tool)
 	}
 	input := body["input"].([]any)
@@ -162,7 +161,7 @@ func TestChatGPTChatRefreshesARefusedTokenAndSendsItsItemsBack(t *testing.T) {
 			t.Fatalf("item %d: %v", i, item)
 		}
 	}
-	if len(input) != len(types) || input[0].(map[string]any)["encrypted_content"] != "enc" || input[3].(map[string]any)["output"] != "" {
+	if len(input) != len(types) || input[0].(map[string]any)["encrypted_content"] != "enc" || input[2].(map[string]any)["namespace"] != "dasyra" || input[3].(map[string]any)["output"] != "" {
 		t.Fatalf("items %v", input)
 	}
 }
@@ -171,12 +170,10 @@ func TestChatGPTTroublesThatARetryDoesNotMend(t *testing.T) {
 	calls := 0
 	r, _, _ := subscription(t, working(), func(w http.ResponseWriter, _ *http.Request) {
 		calls++
-		w.Header().Set("x-codex-primary-used-percent", "100")
-		w.Header().Set("x-codex-primary-reset-at", "4000000000")
 		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = io.WriteString(w, `{"error":{"type":"usage_limit_reached"}}`)
+		_, _ = io.WriteString(w, `{"error":{"code":"subscription_sharing_usage_limit_exceeded"}}`)
 	})
-	if _, err := r.Chat(context.Background(), llm.Request{Model: llm.Dasyra}); !errors.Is(err, errSubscription) || !strings.Contains(err.Error(), "resets at 2096") || calls != 1 {
+	if _, err := r.Chat(context.Background(), llm.Request{Model: llm.Dasyra}); !errors.Is(err, errSubscription) || !strings.Contains(err.Error(), chatGPTUsage) || calls != 1 {
 		t.Fatalf("%d calls: %v", calls, err)
 	}
 
@@ -219,42 +216,113 @@ func TestChatGPTCutAndSilentStreamsAreTriedAgain(t *testing.T) {
 	}
 }
 
-func TestChatGPTLoginWithADeviceCode(t *testing.T) {
-	polls := 0
-	r, store, _ := subscription(t, nil, func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/accounts/deviceauth/usercode":
-			_, _ = io.WriteString(w, `{"device_auth_id":"d","user_code":"ABCD-1234","interval":"0.01"}`)
-		case "/api/accounts/deviceauth/token":
-			if polls++; polls < 3 {
-				w.WriteHeader(http.StatusForbidden)
-				return
-			}
-			_, _ = io.WriteString(w, `{"authorization_code":"code","code_verifier":"v"}`)
-		case "/oauth/token":
-			if r.PostFormValue("grant_type") != "authorization_code" || r.PostFormValue("code") != "code" || r.PostFormValue("code_verifier") != "v" {
-				t.Errorf("form %v", r.PostForm)
-			}
-			fmt.Fprintf(w, `{"access_token":%q,"refresh_token":"r","id_token":%q}`, jwt(`{"exp":4000000000}`),
-				jwt(`{"email":"alex@example.com","https://api.openai.com/auth":{"chatgpt_account_id":"acc","chatgpt_plan_type":"plus"}}`))
-		case "/models":
-			_, _ = io.WriteString(w, `{"models":[{"slug":"b","priority":2,"visibility":"list"},{"slug":"hidden","visibility":"hide"},{"slug":"a","priority":1}]}`)
-		}
-	})
-	if err := r.ChatGPT.StartLogin(context.Background(), 1); err != nil {
+// openAI is the login server: it signs an ID token with the claims the test sets.
+func openAI(t *testing.T, claims *map[string]any, scope *string) http.HandlerFunc {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if l := r.ChatGPT.Login(1); l != nil && l.Code != "ABCD-1234" {
-		t.Fatalf("login %+v", l)
+	enc := base64.RawURLEncoding.EncodeToString
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/.well-known/jwks.json":
+			fmt.Fprintf(w, `{"keys":[{"kid":"k","kty":"RSA","n":%q,"e":%q}]}`, enc(key.N.Bytes()), enc(big.NewInt(int64(key.E)).Bytes()))
+		case "/api/accounts/oauth/token":
+			if r.PostFormValue("grant_type") != "authorization_code" || r.PostFormValue("code") != "code" || r.PostFormValue("client_id") != "oaiapp_1" ||
+				r.PostFormValue("code_verifier") == "" || r.PostFormValue("redirect_uri") != loginReturn || r.PostFormValue("resource") != chatGPTURL {
+				t.Errorf("form %v", r.PostForm)
+			}
+			body, _ := json.Marshal(*claims)
+			signed := enc([]byte(`{"alg":"RS256","kid":"k"}`)) + "." + enc(body)
+			sum := sha256.Sum256([]byte(signed))
+			signature, _ := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
+			fmt.Fprintf(w, `{"access_token":"a","refresh_token":"r","id_token":%q,"expires_in":3600,"scope":%q}`, signed+"."+enc(signature), *scope)
+		case "/models":
+			_, _ = io.WriteString(w, `{"models":[{"slug":"b","visibility":"list"},{"slug":"hidden","visibility":"hide"},{"slug":"a","visibility":"list"}]}`)
+		}
 	}
-	for end := time.Now().Add(5 * time.Second); r.ChatGPT.Login(1) != nil && time.Now().Before(end); {
-		time.Sleep(5 * time.Millisecond)
+}
+
+func TestChatGPTLogin(t *testing.T) {
+	ctx := context.Background()
+	var claims map[string]any
+	scope := "openid " + planScope
+	r, store, _ := subscription(t, nil, openAI(t, &claims, &scope))
+	g := r.ChatGPT
+	// start begins a login and returns what the link asks for, with the claims OpenAI would answer with
+	start := func() url.Values {
+		t.Helper()
+		if err := g.StartLogin(ctx, 1); err != nil {
+			t.Fatal(err)
+		}
+		u, err := url.Parse(g.Login(1).URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		claims = map[string]any{"iss": chatGPTAuthURL, "sub": "user", "aud": []string{"oaiapp_1"}, "exp": time.Now().Add(time.Hour).Unix(),
+			"nonce": u.Query().Get("nonce"), "email": "alex@example.com"}
+		return u.Query()
 	}
-	a, _ := store.Account(context.Background(), 1)
-	if a == nil || a.Email != "alex@example.com" || a.Plan != "plus" || a.AccountID != "acc" || a.RefreshToken != "r" || a.ExpiresAt.Unix() != 4000000000 {
-		t.Fatalf("account %+v, login %+v", a, r.ChatGPT.Login(1))
+	address := func(q url.Values) string {
+		return loginReturn + "?code=code&client_id=oaiapp_1&state=" + q.Get("state")
 	}
-	if models, err := r.ChatGPT.Models(context.Background(), 1); err != nil || strings.Join(models, " ") != "a b" {
+
+	q := start()
+	if q.Get("client_id") != newClient || q.Get("agent_name_hint") != "Dasyra" || q.Get("ext_agent_host_id") != "urn:uuid:host" || q.Get("code_challenge") == "" {
+		t.Fatalf("link %v", q)
+	}
+	for _, wrong := range []string{"", "hello", loginReturn + "?code=code&client_id=oaiapp_1&state=other"} {
+		if err := g.FinishLogin(ctx, 1, wrong); err == nil || g.Login(1) == nil {
+			t.Fatalf("address %q: %v", wrong, err)
+		}
+	}
+	if err := g.FinishLogin(ctx, 1, " "+address(q)+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	if a := store.a; a.ClientID != "oaiapp_1" || a.Subject != "user" || a.Email != "alex@example.com" || a.AccessToken != "a" || a.RefreshToken != "r" || g.Login(1) != nil {
+		t.Fatalf("account %+v", a)
+	}
+	if models, err := g.Models(ctx, 1); err != nil || strings.Join(models, " ") != "b a" {
 		t.Fatalf("models %v %v", models, err)
+	}
+
+	// The next login keeps the client, and one that fails leaves the saved login alone
+	if q := start(); q.Get("client_id") != "oaiapp_1" || q.Has("agent_name_hint") || q.Get("login_hint") != "alex@example.com" {
+		t.Fatalf("second link %v", q)
+	}
+	g.CancelLogin(1)
+	store.a.AccessToken = "saved"
+	for name, spoil := range map[string]func(){
+		"nonce": func() { claims["nonce"] = "other" }, "audience": func() { claims["aud"] = "oaiapp_2" }, "issuer": func() { claims["iss"] = "https://example.com" },
+		"expired": func() { claims["exp"] = 1 }, "another user": func() { claims["sub"] = "other" }, "no plan": func() { scope = "openid" },
+	} {
+		q := start()
+		spoil()
+		if err := g.FinishLogin(ctx, 1, address(q)); err == nil || store.a.AccessToken != "saved" || g.Login(1) != nil {
+			t.Errorf("%s: %v, account %+v", name, err, store.a)
+		}
+		scope = "openid " + planScope
+	}
+	if err := g.FinishLogin(ctx, 1, loginReturn+"?error=access_denied&state="+start().Get("state")); err == nil || !strings.Contains(err.Error(), "access_denied") {
+		t.Errorf("declined: %v", err)
+	}
+	start()
+	g.logins[1].Until = time.Now()
+	if l := g.Login(1); l.Error == "" {
+		t.Error("a login waits for ever")
+	}
+}
+
+func TestChatGPTForgedIDToken(t *testing.T) {
+	claims, scope := map[string]any{"iss": chatGPTAuthURL, "sub": "user", "aud": "c", "exp": 4000000000, "nonce": "n"}, ""
+	server := openAI(t, &claims, &scope)
+	r, _, _ := subscription(t, nil, server)
+	enc := base64.RawURLEncoding.EncodeToString
+	body, _ := json.Marshal(claims)
+	for _, head := range []string{`{"alg":"RS256","kid":"k"}`, `{"alg":"none"}`, `{"alg":"RS256","kid":"other"}`} {
+		if _, err := r.ChatGPT.identity(context.Background(), enc([]byte(head))+"."+enc(body)+"."+enc(make([]byte, 256)), "c", "n"); err == nil {
+			t.Errorf("accepted %s", head)
+		}
 	}
 }

@@ -193,7 +193,7 @@ input[readonly] { background: var(--raised); border-color: transparent; font: 13
 .provider form { padding: 4px 0 20px; }
 .provider .hint { display: block; }
 .account { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-bottom: 20px; }
-.account .code { font: 600 24px ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .05em; margin: 8px 0; user-select: all; }
+.account .field { width: 100%; }
 .adding[open] > summary { display: none; }
 .adding > summary { list-style: none; width: fit-content; }
 .adding > summary::-webkit-details-marker { display: none; }

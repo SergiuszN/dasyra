@@ -151,19 +151,6 @@
         }));
     });
 
-    // A ChatGPT login finishes on another site: look for it, and reload once nothing is waiting
-    if (document.querySelector('[data-waiting]')) {
-        const look = setInterval(async () => {
-            try {
-                const answer = await fetch('/panel/ai');
-                const page = new DOMParser().parseFromString(await answer.text(), 'text/html');
-                if (!answer.ok || page.querySelector('[data-waiting]')) return;
-                clearInterval(look);
-                location.reload();
-            } catch { /* no connection, the next look may do */ }
-        }, 4000);
-    }
-
     // Prices: tokens or minutes, the filter applies at once, several can be deleted together
     $$('form.one-price').forEach(form => {
         const unit = form.querySelector('select[name$=_unit]');

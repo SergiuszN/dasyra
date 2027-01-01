@@ -104,7 +104,6 @@ var funcs = template.FuncMap{
 	"per":       func(cost float64, n int) string { return money(cost / float64(n)) },
 	"stamp":     stamp,
 	"ago":       ago,
-	"limit":     limitLine,
 	"clock":     func(t time.Time) string { return t.In(time.Local).Format("15:04") },
 	"access": func(p personRow, csrf, back string) accessForm {
 		return accessForm{p.ID, p.Label, csrf, back, p.Disabled()}

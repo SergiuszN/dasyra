@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -62,16 +63,15 @@ func TestPricesAndEstimatedUsage(t *testing.T) {
 func TestAIAccountRefreshIsClaimedByOneAndLosesToANewLogin(t *testing.T) {
 	db := openTest(t)
 	ai, accounts := AISettings{db}, AIAccounts{db}
-	must(t, accounts.SaveLogin(ctx, dom.AIAccount{ProviderID: 9, AccessToken: "a", RefreshToken: "r"}))
+	must(t, accounts.SaveLogin(ctx, dom.AIAccount{ProviderID: 9, ClientID: "app", AccessToken: "a", RefreshToken: "r"}))
 	if a, err := accounts.Account(ctx, 9); a != nil || err != nil {
 		t.Fatalf("a login without its provider: %+v %v", a, err)
 	}
 
 	p := &dom.AIProvider{Name: "My plan", Kind: dom.ProviderChatGPT}
 	must(t, ai.SaveProvider(ctx, p))
-	old := dom.AIAccount{ProviderID: p.ID, AccessToken: "a1", RefreshToken: "r1", ExpiresAt: time.Unix(1000, 0)}
+	old := dom.AIAccount{ProviderID: p.ID, ClientID: "app", Subject: "u", Email: "alex@example.com", AccessToken: "a1", RefreshToken: "r1", ExpiresAt: time.Unix(1000, 0)}
 	must(t, accounts.SaveLogin(ctx, old))
-	must(t, accounts.SaveLimits(ctx, p.ID, []dom.AILimit{{Minutes: 300, UsedPercent: 12}}))
 	first, _ := accounts.ClaimRefresh(ctx, old, time.Now().Add(time.Minute))
 	second, _ := accounts.ClaimRefresh(ctx, old, time.Now().Add(time.Minute))
 	if !first || second {
@@ -82,7 +82,7 @@ func TestAIAccountRefreshIsClaimedByOneAndLosesToANewLogin(t *testing.T) {
 	must(t, accounts.SaveRefresh(ctx, fresh, "r1"))
 	must(t, accounts.SaveRefresh(ctx, old, "r1")) // late, the token is not r1 any more
 	a, err := accounts.Account(ctx, p.ID)
-	if err != nil || a.AccessToken != "a2" || !a.ExpiresAt.Equal(old.ExpiresAt) || len(a.Limits) != 1 || a.LimitsAt.IsZero() {
+	if err != nil || a.AccessToken != "a2" || !a.ExpiresAt.Equal(old.ExpiresAt) || a.ClientID != "app" || a.Subject != "u" || a.Email != "alex@example.com" {
 		t.Fatalf("account %+v %v", a, err)
 	}
 	if free, _ := accounts.ClaimRefresh(ctx, *a, time.Now().Add(time.Minute)); !free {
@@ -96,5 +96,20 @@ func TestAIAccountRefreshIsClaimedByOneAndLosesToANewLogin(t *testing.T) {
 	must(t, ai.DeleteProvider(ctx, p.ID))
 	if a, _ := accounts.Account(ctx, p.ID); a != nil {
 		t.Fatal("the login of a deleted provider stays")
+	}
+}
+
+func TestAIAccountOfTheOldLoginCountsAsNoneAndTheHostStays(t *testing.T) {
+	db := openTest(t)
+	accounts := AIAccounts{db}
+	_, err := db.ExecContext(ctx, "INSERT INTO ai_accounts (provider_id, access_token, refresh_token, expires_at) VALUES (1, 'a', 'r', 1)")
+	must(t, err)
+	if a, err := accounts.Account(ctx, 1); a != nil || err != nil {
+		t.Fatalf("a login of the Codex client: %+v %v", a, err)
+	}
+	first, err := accounts.Host(ctx)
+	must(t, err)
+	if second, err := accounts.Host(ctx); err != nil || second != first || !strings.HasPrefix(first, "urn:uuid:") || len(first) != 45 {
+		t.Fatalf("hosts %q %q %v", first, second, err)
 	}
 }

@@ -180,7 +180,8 @@ type AIAccounts interface {
 	ClaimRefresh(ctx context.Context, a AIAccount, until time.Time) (bool, error)
 	// SaveRefresh stores what came of a refresh with the token old and ends the claim
 	SaveRefresh(ctx context.Context, a AIAccount, old string) error
-	SaveLimits(ctx context.Context, providerID int64, limits []AILimit) error
+	// Host names this installation to OpenAI: made once, the same ever after
+	Host(ctx context.Context) (string, error)
 }
 
 // Cookbooks are the recipe servers connected per user in the admin panel.

@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"dasyra/internal/app/llm"
 	"dasyra/internal/arch/sqlite"
@@ -62,22 +61,6 @@ func (v chatGPTView) State() string {
 		return "login expired"
 	}
 	return "not connected"
-}
-
-// limitLine is a usage window in words: "5 h limit: 12% used, resets 30 Dec 14:20".
-func limitLine(l dom.AILimit) string {
-	window := "Limit"
-	switch {
-	case l.Minutes >= 24*60:
-		window = count(l.Minutes/(24*60), "day") + " limit"
-	case l.Minutes > 0:
-		window = strconv.Itoa(l.Minutes/60) + " h limit"
-	}
-	line := window + ": " + strconv.Itoa(int(l.UsedPercent)) + "% used"
-	if !l.ResetsAt.IsZero() {
-		line += ", resets " + l.ResetsAt.In(time.Local).Format("2 Jan 15:04")
-	}
-	return line
 }
 
 // providerForm fills the provider fields, the key is never put back into the page.
@@ -338,6 +321,19 @@ func (a *Admin) startChatGPTLogin(w http.ResponseWriter, r *http.Request, sess *
 	}
 	if err := a.ChatGPT.StartLogin(r.Context(), id); err != nil {
 		a.renderAI(w, r, sess, http.StatusOK, "", p.Name+": the login did not start: "+err.Error())
+		return
+	}
+	http.Redirect(w, r, "/panel/ai#providers", http.StatusFound)
+}
+
+func (a *Admin) finishChatGPTLogin(w http.ResponseWriter, r *http.Request, sess *session) {
+	if !sess.validCSRF(r.PostFormValue("csrf")) {
+		a.renderAI(w, r, sess, http.StatusForbidden, "", "The form has expired, please try again.")
+		return
+	}
+	id, _ := strconv.ParseInt(r.PostFormValue("id"), 10, 64)
+	if err := a.ChatGPT.FinishLogin(r.Context(), id, r.PostFormValue("address")); err != nil {
+		a.renderAI(w, r, sess, http.StatusOK, "", "ChatGPT is not connected: "+err.Error())
 		return
 	}
 	http.Redirect(w, r, "/panel/ai#providers", http.StatusFound)

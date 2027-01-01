@@ -14,10 +14,9 @@ import (
 	"time"
 
 	"dasyra/internal/app/llm"
-	"dasyra/internal/dom"
 )
 
-// The Responses API as the ChatGPT backend serves it: always streamed, nothing stored there, so the model's own
+// The Responses API as a ChatGPT subscription gets it: always streamed, nothing stored there, so the model's own
 // items (its encrypted reasoning too) are sent back in the tool loop.
 
 // A reply that takes longer is given up. The stream shows that the model is alive, so it may think longer than
@@ -31,7 +30,7 @@ type responsesRequest struct {
 	Model         string            `json:"model"`
 	Instructions  string            `json:"instructions"`
 	Input         []any             `json:"input"` // items, and the model's own ones as raw JSON
-	Tools         []responsesTool   `json:"tools"`
+	Tools         []toolGroup       `json:"tools,omitempty"`
 	ToolChoice    string            `json:"tool_choice"`
 	ParallelCalls bool              `json:"parallel_tool_calls"`
 	Reasoning     map[string]string `json:"reasoning,omitempty"`
@@ -55,6 +54,14 @@ type contentPart struct {
 	Type     string `json:"type"` // input_text, output_text, input_image
 	Text     string `json:"text,omitempty"`
 	ImageURL string `json:"image_url,omitempty"`
+}
+
+// toolGroup holds our tools: a subscription takes functions only inside a namespace.
+type toolGroup struct {
+	Type        string          `json:"type"`
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Tools       []responsesTool `json:"tools"`
 }
 
 type responsesTool struct {
@@ -151,7 +158,7 @@ func (g *ChatGPT) stream(ctx context.Context, providerID int64, session string, 
 				case "response.incomplete":
 					return nil, e.Response.Usage, fmt.Errorf("the ChatGPT reply is incomplete: %s", e.Response.Incomplete.Reason)
 				case "response.failed", "error":
-					return nil, e.Response.Usage, e.failure(limitsOf(res.Header))
+					return nil, e.Response.Usage, e.failure()
 				}
 			}
 		}
@@ -191,10 +198,10 @@ type apiError struct {
 	Message string `json:"message"`
 }
 
-func (e event) failure(limits []dom.AILimit) error {
+func (e event) failure() error {
 	for _, f := range []apiError{e.Response.Error, e.Error, e.apiError} {
-		if f.Code == usageLimitCode {
-			return limitReached(limits)
+		if err := refusal(f.Code); err != nil {
+			return err
 		}
 		if f != (apiError{}) {
 			return fmt.Errorf("ChatGPT: %s: %s", f.Code, f.Message)
@@ -206,13 +213,17 @@ func (e event) failure(limits []dom.AILimit) error {
 // encodeResponses builds the request. The leading system messages are the instructions, the prompt order (stable
 // first) stays, so the backend caches the prefix.
 func encodeResponses(r llm.Request, session string) responsesRequest {
-	out := responsesRequest{Model: r.Model.ID, Input: []any{}, Tools: []responsesTool{}, ToolChoice: "auto", ParallelCalls: true,
+	out := responsesRequest{Model: r.Model.ID, Input: []any{}, ToolChoice: "auto", ParallelCalls: true,
 		Include: []string{"reasoning.encrypted_content"}, Stream: true, CacheKey: session}
 	if r.Model.Effort != "" {
 		out.Reasoning = map[string]string{"effort": r.Model.Effort}
 	}
-	for _, t := range r.Tools {
-		out.Tools = append(out.Tools, responsesTool{Type: "function", Tool: t})
+	if len(r.Tools) > 0 {
+		group := toolGroup{Type: "namespace", Name: "dasyra", Description: "Everything you can do"}
+		for _, t := range r.Tools {
+			group.Tools = append(group.Tools, responsesTool{Type: "function", Tool: t})
+		}
+		out.Tools = []toolGroup{group}
 	}
 	var instructions []string
 	for _, m := range r.Messages {

@@ -135,7 +135,7 @@ func TestAnthropicProviderNeedsAKeyAndServesOnlyChatRoles(t *testing.T) {
 	}
 }
 
-// fakeChatGPT logs in as soon as the page is asked for the second time.
+// fakeChatGPT logs in with the address "good".
 type fakeChatGPT struct {
 	login   *dom.AILogin
 	account *dom.AIAccount
@@ -143,16 +143,16 @@ type fakeChatGPT struct {
 
 func (f *fakeChatGPT) Account(context.Context, int64) (*dom.AIAccount, error) { return f.account, nil }
 func (f *fakeChatGPT) StartLogin(context.Context, int64) error {
-	f.login = &dom.AILogin{URL: "https://auth.example/device", Code: "ABCD-1234"}
+	f.login = &dom.AILogin{URL: "https://auth.example/authorize?state=s"}
 	return nil
 }
-func (f *fakeChatGPT) Login(int64) *dom.AILogin {
-	l := f.login
-	if l != nil {
-		f.login = nil
-		f.account = &dom.AIAccount{AccessToken: "secret-token", Email: "alex@example.com", Plan: "plus", Limits: []dom.AILimit{{Minutes: 300, UsedPercent: 12}, {Minutes: 10080, UsedPercent: 40}}}
+func (f *fakeChatGPT) Login(int64) *dom.AILogin { return f.login }
+func (f *fakeChatGPT) FinishLogin(_ context.Context, _ int64, address string) error {
+	if address != "good" {
+		return errors.New("wrong address")
 	}
-	return l
+	f.login, f.account = nil, &dom.AIAccount{AccessToken: "secret-token", Email: "alex@example.com"}
+	return nil
 }
 func (f *fakeChatGPT) CancelLogin(int64) { f.login = nil }
 func (f *fakeChatGPT) Models(context.Context, int64) ([]string, error) {
@@ -162,7 +162,7 @@ func (f *fakeChatGPT) Models(context.Context, int64) ([]string, error) {
 	return []string{"gpt-6-luna", "gpt-6-sol"}, nil
 }
 
-func TestChatGPTProviderLogsInWithACodeAndNeedsNoPrice(t *testing.T) {
+func TestChatGPTProviderLogsInWithAnAddressAndNeedsNoPrice(t *testing.T) {
 	s, c := panel(t, "admin", "secret")
 	logIn(t, s, c)
 	_, page := get(t, c, s.URL+"/panel/ai")
@@ -178,10 +178,19 @@ func TestChatGPTProviderLogsInWithACodeAndNeedsNoPrice(t *testing.T) {
 	if status, _ := post(t, c, s.URL+"/panel/ai/providers/login", url.Values{"csrf": {"forged"}, "id": {"1"}}); status != http.StatusForbidden {
 		t.Fatalf("forged login: %d", status)
 	}
-	if _, body := post(t, c, s.URL+"/panel/ai/providers/login", provider); !strings.Contains(body, "ABCD-1234") || !strings.Contains(body, "https://auth.example/device") {
-		t.Fatalf("no code: %s", body)
+	if _, body := post(t, c, s.URL+"/panel/ai/providers/login", provider); !strings.Contains(body, `href="https://auth.example/authorize?state=s"`) || !strings.Contains(body, "Finish the login") {
+		t.Fatalf("no link: %s", body)
 	}
-	if _, body := get(t, c, s.URL+"/panel/ai"); !strings.Contains(body, "alex@example.com (plus)") || !strings.Contains(body, "5 h limit: 12% used") || !strings.Contains(body, "7 days limit: 40% used") || strings.Contains(body, "secret-token") {
+	finish := func(csrf, address string) (int, string) {
+		return post(t, c, s.URL+"/panel/ai/providers/login/finish", url.Values{"csrf": {csrf}, "id": {"1"}, "address": {address}})
+	}
+	if status, _ := finish("forged", "good"); status != http.StatusForbidden {
+		t.Fatalf("forged finish: %d", status)
+	}
+	if _, body := finish(token, "bad"); !strings.Contains(body, "not connected: wrong address") || !strings.Contains(body, "Finish the login") {
+		t.Fatalf("a wrong address: %s", body)
+	}
+	if _, body := finish(token, "good"); !strings.Contains(body, "alex@example.com") || !strings.Contains(body, "Log in again") || strings.Contains(body, "secret-token") {
 		t.Fatalf("connected: %s", body)
 	}
 	if _, body := post(t, c, s.URL+"/panel/ai/providers/check", provider); !strings.Contains(body, "Models: gpt-6-luna, gpt-6-sol.") {
